@@ -230,8 +230,6 @@ Resources:
   # ---------------------------------------------------------------------------
   ApiFunction:
     Type: AWS::Serverless::Function
-    DependsOn:
-      - LogGroupApi
     Properties:
       Handler: app.api.lambda_handler.handler
       CodeUri: ../dist-lambda
@@ -355,8 +353,6 @@ Resources:
   # ---------------------------------------------------------------------------
   EvaluateWorkerFunction:
     Type: AWS::Serverless::Function
-    DependsOn:
-      - LogGroupEvaluate
     Properties:
       Handler: app.worker.evaluate.handler
       CodeUri: ../dist-lambda
@@ -423,8 +419,6 @@ Resources:
   # ---------------------------------------------------------------------------
   AlertFunction:
     Type: AWS::Serverless::Function
-    DependsOn:
-      - LogGroupAlert
     Properties:
       Handler: app.worker.alert.handler
       CodeUri: ../dist-lambda
@@ -656,9 +650,9 @@ Resources:
             ResponseCode: 404
             ResponsePagePath: /404.html
             ErrorCachingMinTTL: 0
-        Tags:
-          - Key: Project
-            Value: FogMode
+      Tags:
+        - Key: Project
+          Value: FogMode
 
 # -----------------------------------------------------------------------------
 # Outputs

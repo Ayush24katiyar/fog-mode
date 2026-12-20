@@ -9,7 +9,9 @@
   2. Quick gate: `uv run pytest -q` from the repo root (skip with -SkipTests).
   3. Builds the Lambda bundle with scripts\build-lambda.ps1 -> dist-lambda\.
   4. From infra\: `sam validate --lint` (falls back to plain `sam validate`),
-     then `sam deploy` with the parameters below (picks up infra\samconfig.toml).
+     then `sam deploy` with the parameter overrides below (picks up
+     infra\samconfig.toml). Empty AlertEmail / RailradarKey are omitted so the
+     template defaults ("") apply instead of passing an empty value.
   5. Reads the stack outputs (ApiUrl, WebBucketName, WebDistributionId, WebUrl, ...).
   6. Unless -SkipWeb: exports NEXT_PUBLIC_API_BASE (= ApiUrl) and
      NEXT_PUBLIC_SITE_URL (= -SiteUrl, or WebUrl when -SiteUrl is empty) for the
@@ -215,7 +217,19 @@ try {
 
     Write-Section "sam deploy"
     # CLI --parameter-overrides replaces the placeholders in samconfig.toml, so
-    # every parameter we care about is passed explicitly here.
+    # every parameter we care about is passed explicitly here. SAM rejects
+    # empty "Key=" values, so empty AlertEmail / RailradarKey are omitted and
+    # fall back to the template defaults ("").
+    $parameterOverrides = @()
+    if (-not [string]::IsNullOrEmpty($Email)) {
+      $parameterOverrides += "AlertEmail=$Email"
+    }
+    $parameterOverrides += "AllowedOrigins=$Origins"
+    if (-not [string]::IsNullOrEmpty($RailradarKey)) {
+      $parameterOverrides += "RailradarKey=$RailradarKey"
+    }
+    $parameterOverrides += "EnableScheduler=$EnableScheduler"
+    $parameterOverrides += "WebPriceClass=$WebPriceClass"
     $deployArgs = @(
       "deploy",
       "--stack-name", $StackName,
@@ -223,13 +237,8 @@ try {
       "--resolve-s3",
       "--capabilities", "CAPABILITY_IAM",
       "--no-confirm-changeset",
-      "--parameter-overrides",
-      "AlertEmail=$Email",
-      "AllowedOrigins=$Origins",
-      "RailradarKey=$RailradarKey",
-      "EnableScheduler=$EnableScheduler",
-      "WebPriceClass=$WebPriceClass"
-    )
+      "--parameter-overrides"
+    ) + $parameterOverrides
     & sam @deployArgs
     if ($LASTEXITCODE -ne 0) {
       Stop-Deploy "sam deploy failed. Read the SAM error above and retry."
