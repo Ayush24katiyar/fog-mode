@@ -4,14 +4,16 @@
 
 .DESCRIPTION
   1. Resolves the repo root (parent of this script's folder) and checks that
-     pyproject.toml, uv.lock and the Lambda entry modules under app\ exist.
+     pyproject.toml, uv.lock, the Lambda entry modules under app\ and
+     fixtures\ exist.
   2. Recreates dist-lambda\ from scratch.
   3. Exports the locked runtime dependencies (no dev group, no project itself).
   4. Installs them as Linux arm64 / CPython 3.12 wheels (Lambda architecture)
      into dist-lambda\ with --only-binary :all: so nothing host-compiled can
      sneak in.
-  5. Copies app\ into dist-lambda\app, removes the temporary requirements file
-     and prints the total unzipped bundle size.
+  5. Copies app\ into dist-lambda\app and fixtures\ into dist-lambda\fixtures,
+     removes the temporary requirements file and prints the total unzipped
+     bundle size.
 
   Layout produced (the zip SAM packages is this folder's contents at its root):
 
@@ -19,6 +21,7 @@
     dist-lambda\app\api\lambda_handler.py   -> handler  app.api.lambda_handler.handler
     dist-lambda\app\worker\evaluate.py      -> handler  app.worker.evaluate.handler
     dist-lambda\app\worker\alert.py         -> handler  app.worker.alert.handler
+    dist-lambda\fixtures\                   (JSON fixtures read by app/fixtures.py at /var/task/fixtures)
     dist-lambda\<third-party packages>\     (zipped at the bundle root)
 
   Commands used (verified against uv 0.12.0 on Windows):
@@ -95,6 +98,7 @@ else {
 $missing = @()
 if (-not (Test-Path (Join-Path $repoRoot "pyproject.toml") -PathType Leaf)) { $missing += "pyproject.toml" }
 if (-not (Test-Path (Join-Path $repoRoot "app") -PathType Container)) { $missing += "app\" }
+if (-not (Test-Path (Join-Path $repoRoot "fixtures") -PathType Container)) { $missing += "fixtures\" }
 if ($missing.Count -gt 0) {
   Stop-Build ("Missing {0} under {1} (run from the repo root: .\scripts\build-lambda.ps1)" -f ($missing -join " and "), $repoRoot)
 }
@@ -147,18 +151,39 @@ try {
     Remove-Item -Path $binOutDir -Recurse -Force
   }
 
-  # 5. Copy the application package next to the dependencies and drop build scaffolding.
-  Write-Step "Copying app\ into dist-lambda\app"
+  # 5. Copy the application package and fixtures next to the dependencies and drop build scaffolding.
+  Write-Step "Copying app\ and fixtures\ into dist-lambda\"
   Copy-Item -Path (Join-Path $repoRoot "app") -Destination (Join-Path $outDir "app") -Recurse -Force
+  Copy-Item -Path (Join-Path $repoRoot "fixtures") -Destination (Join-Path $outDir "fixtures") -Recurse -Force
   Remove-Item -Path $requirementsFile -Force
 
   # Host-compiled bytecode is Python-version specific; never ship it to Lambda.
   $appOutDir = Join-Path $outDir "app"
   Get-ChildItem -Path $appOutDir -Recurse -Directory -Filter "__pycache__" -Force | Remove-Item -Recurse -Force
   Get-ChildItem -Path $appOutDir -Recurse -File -Include "*.pyc", "*.pyo" -Force | Remove-Item -Force
+  $fixturesOutDir = Join-Path $outDir "fixtures"
+  Get-ChildItem -Path $fixturesOutDir -Recurse -Directory -Filter "__pycache__" -Force | Remove-Item -Recurse -Force
+  Get-ChildItem -Path $fixturesOutDir -Recurse -File -Include "*.pyc", "*.pyo" -Force | Remove-Item -Force
 
   # 6. Verify the handler modules and required files made it into the bundle.
   foreach ($rel in $entryFiles) {
+    if (-not (Test-Path (Join-Path $outDir $rel) -PathType Leaf)) {
+      Stop-Build "Expected bundle file dist-lambda\$rel is missing after the build."
+    }
+  }
+  # app/fixtures.py resolves these at /var/task/fixtures inside Lambda.
+  $fixtureFiles = @(
+    "fixtures\fog-prior.json",
+    "fixtures\platform-change.json",
+    "fixtures\timetable.json",
+    "fixtures\winter-delay-prior.json",
+    "fixtures\scenarios\fog-morning-ndls.json",
+    "fixtures\scenarios\tight-change-howrah.json",
+    "fixtures\scenarios\last-train-home.json",
+    "fixtures\scenarios\stale-feed.json",
+    "fixtures\scenarios\both-legs-late.json"
+  )
+  foreach ($rel in $fixtureFiles) {
     if (-not (Test-Path (Join-Path $outDir $rel) -PathType Leaf)) {
       Stop-Build "Expected bundle file dist-lambda\$rel is missing after the build."
     }

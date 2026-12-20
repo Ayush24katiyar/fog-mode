@@ -157,10 +157,15 @@ dist-lambda\
   app\api\lambda_handler.py      -> handler  app.api.lambda_handler.handler  (Mangum(app))
   app\worker\evaluate.py         -> handler  app.worker.evaluate.handler    (def handler(event, context))
   app\worker\alert.py            -> handler  app.worker.alert.handler       (def handler(event, context))
+  fixtures\                      (JSON fixtures read by app/fixtures.py from /var/task/fixtures: fog-prior.json, timetable.json, platform-change.json, scenarios\*.json, ...)
   <third-party packages>         (fastapi, mangum, pydantic, httpx, ... installed at the bundle root)
 ```
 
-Built from the repo root (`pyproject.toml`, `uv.lock`, `app\` must exist):
+`fixtures\` must ship in the bundle because the engine reads `fog-prior.json`,
+`timetable.json`, `platform-change.json` and `scenarios\*.json` at import/runtime
+via `app/fixtures.py`, which resolves paths relative to the package root.
+
+Built from the repo root (`pyproject.toml`, `uv.lock`, `app\`, `fixtures\` must exist):
 
 ```powershell
 .\scripts\build-lambda.ps1
@@ -186,9 +191,9 @@ uv pip install --target dist-lambda --python-platform aarch64-unknown-linux-gnu 
   deps) at export time with `uv export --prune`. If `dist-lambda` ever
   approaches Lambda's limits (250 MB unzipped; 50 MB zipped for direct upload),
   check for another large dependency before reaching for anything else.
-- The script copies `app\` (minus `__pycache__`/`.pyc`), deletes the temporary
-  `requirements.txt`, checks the three entry files exist and prints the total
-  unzipped size.
+- The script copies `app\` and `fixtures\` (minus `__pycache__`/`.pyc`),
+  deletes the temporary `requirements.txt`, checks the three entry files and
+  the required fixture JSONs exist and prints the total unzipped size.
 
 ---
 
