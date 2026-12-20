@@ -329,6 +329,22 @@ enabled), `WebBucketName`, `WebDistributionId`, `WebUrl`.
   `PriceClass_100` is the cheapest subset; `PriceClass_All` uses every edge
   location.
 
+### WebMode
+
+`WebMode` chooses how the same Next.js static export is served:
+
+- `cloudfront` (default): private `WebBucket` behind CloudFront (OAC +
+  `WebUrlRewrite`), intended production architecture. Deploy with
+  `.\scripts\deploy.ps1` (or explicitly `-WebMode cloudfront`).
+- `s3-website`: fallback for accounts that cannot create CloudFront resources
+  yet (for example a new account still pending verification). Enables S3 static
+  website hosting on `WebBucket` with a public-read bucket policy (ACLs stay
+  blocked, object ownership stays `BucketOwnerEnforced`); CloudFront resources
+  are skipped. Deploy with `.\scripts\deploy.ps1 -WebMode s3-website`.
+  This mode is **HTTP only** (no HTTPS/CDN) and `WebUrl` becomes the S3
+  website endpoint (`http://<bucket>.s3-website.<region>.amazonaws.com`).
+  `scripts\deploy.ps1` syncs the same export and skips CloudFront invalidation.
+
 ---
 
 ## Pre-deploy account actions

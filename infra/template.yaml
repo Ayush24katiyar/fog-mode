@@ -105,9 +105,24 @@ Parameters:
       includes India and most regions; PriceClass_100 is the cheapest (US and
       Europe edges only) and PriceClass_All uses every edge location.
 
+  WebMode:
+    Type: String
+    Default: cloudfront
+    AllowedValues:
+      - cloudfront
+      - s3-website
+    Description: >
+      How the static web export is served. "cloudfront" (default): private S3
+      bucket behind CloudFront (OAC + URL-rewrite function). "s3-website": S3
+      static website hosting (public-read bucket policy, HTTP only) for
+      accounts where CloudFront is not yet available (for example a new account
+      still pending verification). The same Next.js export is synced either way.
+
 Conditions:
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
   HasScheduler: !Equals [!Ref EnableScheduler, "true"]
+  WebModeCloudFront: !Equals [!Ref WebMode, "cloudfront"]
+  WebModeS3Website: !Equals [!Ref WebMode, "s3-website"]
 
 Globals:
   Function:
@@ -532,17 +547,30 @@ Resources:
     DeletionPolicy: Delete
     UpdateReplacePolicy: Delete
     Properties:
-      # Private bucket only: no WebsiteConfiguration, no public access, no ACLs.
-      # CloudFront reaches it through OAC (sigv4) and the bucket policy below.
+      # cloudfront mode: private bucket, no WebsiteConfiguration, no public
+      # access, no ACLs; CloudFront reaches it through OAC (sigv4) and
+      # WebBucketPolicy. s3-website mode: S3 static website hosting enabled and
+      # public-read via WebBucketPolicyPublic (ACLs still blocked, ownership
+      # stays BucketOwnerEnforced).
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
+      PublicAccessBlockConfiguration: !If
+        - WebModeS3Website
+        - BlockPublicAcls: true
+          BlockPublicPolicy: false
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: false
+        - BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+      WebsiteConfiguration: !If
+        - WebModeS3Website
+        - IndexDocument: index.html
+          ErrorDocument: 404.html
+        - !Ref AWS::NoValue
       OwnershipControls:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
@@ -552,6 +580,7 @@ Resources:
 
   WebOriginAccessControl:
     Type: AWS::CloudFront::OriginAccessControl
+    Condition: WebModeCloudFront
     Properties:
       OriginAccessControlConfig:
         Name: !Sub "${AWS::StackName}-web-oac"
@@ -562,6 +591,7 @@ Resources:
 
   WebBucketPolicy:
     Type: AWS::S3::BucketPolicy
+    Condition: WebModeCloudFront
     Properties:
       Bucket: !Ref WebBucket
       PolicyDocument:
@@ -577,6 +607,23 @@ Resources:
               StringEquals:
                 AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}"
 
+  # Only created in s3-website mode: public read for the website endpoint. The
+  # bucket still blocks public ACLs and keeps object ownership
+  # BucketOwnerEnforced.
+  WebBucketPolicyPublic:
+    Type: AWS::S3::BucketPolicy
+    Condition: WebModeS3Website
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PublicReadGetObjectForS3Website
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "arn:aws:s3:::${WebBucket}/*"
+
   # OAC forces the S3 REST origin, which does not resolve directory index
   # documents (unlike the S3 website endpoint). Next.js static export with
   # trailingSlash emits "dir/index.html", so rewrite directory URIs at the edge:
@@ -585,6 +632,7 @@ Resources:
   # ...) are left untouched. CloudFront Functions free tier: 2M invocations/mo.
   WebUrlRewrite:
     Type: AWS::CloudFront::Function
+    Condition: WebModeCloudFront
     Properties:
       Name: !Sub "fogmode-url-rewrite-${AWS::StackName}"
       AutoPublish: true
@@ -608,6 +656,7 @@ Resources:
 
   WebDistribution:
     Type: AWS::CloudFront::Distribution
+    Condition: WebModeCloudFront
     Properties:
       DistributionConfig:
         Enabled: true
@@ -688,13 +737,17 @@ Outputs:
     Value: !Ref EvaluateSchedule
 
   WebBucketName:
-    Description: Private S3 bucket holding the Next.js static export (served only via CloudFront)
+    Description: S3 bucket holding the Next.js static export (served via CloudFront or the S3 website endpoint)
     Value: !Ref WebBucket
 
   WebDistributionId:
+    Condition: WebModeCloudFront
     Description: CloudFront distribution ID for the static web frontend
     Value: !Ref WebDistribution
 
   WebUrl:
-    Description: Public URL of the static web frontend (default CloudFront domain)
-    Value: !Sub "https://${WebDistribution.DomainName}"
+    Description: Public URL of the static web frontend (CloudFront domain, or the S3 website endpoint in s3-website mode)
+    Value: !If
+      - WebModeCloudFront
+      - !Sub "https://${WebDistribution.DomainName}"
+      - !GetAtt WebBucket.WebsiteURL

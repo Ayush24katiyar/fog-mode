@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Build and deploy the Fog Mode stack: Python 3.12 API + workers on Lambda (AWS SAM)
-  and the Next.js static export on S3 + CloudFront (ap-south-1 by default).
+  and the Next.js static export on S3 + CloudFront (or S3 static website with
+  -WebMode s3-website) (ap-south-1 by default).
 
 .DESCRIPTION
   1. Preflight: uv, node, npm, aws and sam on PATH, `aws sts get-caller-identity`,
@@ -10,14 +11,18 @@
   3. Builds the Lambda bundle with scripts\build-lambda.ps1 -> dist-lambda\.
   4. From infra\: `sam validate --lint` (falls back to plain `sam validate`),
      then `sam deploy` with the parameter overrides below (picks up
-     infra\samconfig.toml). Empty AlertEmail / RailradarKey are omitted so the
-     template defaults ("") apply instead of passing an empty value.
-  5. Reads the stack outputs (ApiUrl, WebBucketName, WebDistributionId, WebUrl, ...).
+     infra\samconfig.toml), always including WebMode=$WebMode. Empty AlertEmail /
+     RailradarKey are omitted so the template defaults ("") apply instead of
+     passing an empty value.
+  5. Reads the stack outputs (ApiUrl, WebBucketName, WebUrl, plus
+     WebDistributionId in cloudfront mode, ...).
   6. Unless -SkipWeb: exports NEXT_PUBLIC_API_BASE (= ApiUrl) and
      NEXT_PUBLIC_SITE_URL (= -SiteUrl, or WebUrl when -SiteUrl is empty) for the
      build, runs `npm install` + `npm run build` in web-next\ (Next.js static
-     export -> web-next\out\), syncs web-next\out\ to the private WebBucket with
-     `aws s3 sync --delete`, and invalidates /* on the CloudFront distribution.
+     export -> web-next\out\), syncs web-next\out\ to WebBucket with
+     `aws s3 sync --delete`, and invalidates /* on the CloudFront distribution
+     (in s3-website mode the same sync runs but there is no CDN cache to
+     invalidate).
   7. Prints WebUrl, ApiUrl and the health-check command.
 
   NEXT_PUBLIC_* values are baked into the static files at build time, which is
@@ -38,6 +43,9 @@
 
 .EXAMPLE
   .\scripts\deploy.ps1 -StackName fog-mode-staging -Origins "*" -EnableScheduler false
+
+.EXAMPLE
+  .\scripts\deploy.ps1 -Email you@example.com -Origins "*" -WebMode s3-website
 #>
 [CmdletBinding()]
 param(
@@ -50,6 +58,8 @@ param(
   [string]$EnableScheduler = "true",
   [ValidateSet("PriceClass_100", "PriceClass_200", "PriceClass_All")]
   [string]$WebPriceClass = "PriceClass_200",
+  [ValidateSet("cloudfront", "s3-website")]
+  [string]$WebMode = "cloudfront",
   [string]$SiteUrl = "",
   [switch]$SkipWeb,
   [switch]$SkipTests
@@ -147,6 +157,7 @@ try {
   }
 
   Write-Host ("deploy to   : stack '{0}', region '{1}', scheduler '{2}', web price class '{3}'" -f $StackName, $Region, $EnableScheduler, $WebPriceClass)
+  Write-Host ("web mode    : {0}" -f $WebMode)
   if ([string]::IsNullOrEmpty($Email)) {
     Write-Host "alert email : none (AlertEmail empty -> no SNS email subscription)" -ForegroundColor Yellow
   }
@@ -167,7 +178,7 @@ try {
     Write-Host "web         : skipped (-SkipWeb: static export not rebuilt or uploaded)" -ForegroundColor Yellow
   }
   else {
-    Write-Host ("web site url: {0}" -f $(if ([string]::IsNullOrEmpty($SiteUrl)) { "WebUrl output (default CloudFront domain)" } else { $SiteUrl }))
+    Write-Host ("web site url: {0}" -f $(if ([string]::IsNullOrEmpty($SiteUrl)) { if ($WebMode -eq "cloudfront") { "WebUrl output (default CloudFront domain)" } else { "WebUrl output (S3 website endpoint)" } } else { $SiteUrl }))
   }
 
   # -------------------------------------------------------------------------
@@ -230,6 +241,7 @@ try {
     }
     $parameterOverrides += "EnableScheduler=$EnableScheduler"
     $parameterOverrides += "WebPriceClass=$WebPriceClass"
+    $parameterOverrides += "WebMode=$WebMode"
     $deployArgs = @(
       "deploy",
       "--stack-name", $StackName,
@@ -281,14 +293,16 @@ try {
     }
   }
   else {
-    Write-Section "Build + deploy web (Next.js static export -> S3 + CloudFront)"
+    $webTarget = if ($WebMode -eq "cloudfront") { "S3 + CloudFront" } else { "S3 static website" }
+    Write-Section "Build + deploy web (Next.js static export -> $webTarget)"
 
     $webDir = Join-Path $repoRoot "web-next"
     if (-not (Test-Path (Join-Path $webDir "package.json") -PathType Leaf)) {
       Stop-Deploy "web-next\package.json was not found under $repoRoot. Create the Next.js frontend under web-next\, or re-run with -SkipWeb to deploy only the backend stack."
     }
-    if (-not $apiUrl -or -not $webBucketName -or -not $webDistributionId -or -not $webUrl) {
-      Stop-Deploy "Missing one of the stack outputs needed for the web deploy (ApiUrl / WebBucketName / WebDistributionId / WebUrl). Check the stack outputs above, or re-run with -SkipWeb."
+    if (-not $apiUrl -or -not $webBucketName -or -not $webUrl -or ($WebMode -eq "cloudfront" -and -not $webDistributionId)) {
+      $requiredOutputs = if ($WebMode -eq "cloudfront") { "ApiUrl / WebBucketName / WebDistributionId / WebUrl" } else { "ApiUrl / WebBucketName / WebUrl" }
+      Stop-Deploy "Missing one of the stack outputs needed for the web deploy ($requiredOutputs). Check the stack outputs above, or re-run with -SkipWeb."
     }
 
     $effectiveSiteUrl = $webUrl
@@ -332,10 +346,15 @@ try {
       Stop-Deploy "aws s3 sync to s3://$webBucketName failed."
     }
 
-    Write-Host ("Invalidating CloudFront distribution {0} (/*)" -f $webDistributionId) -ForegroundColor DarkGray
-    & aws cloudfront create-invalidation --distribution-id $webDistributionId --paths "/*"
-    if ($LASTEXITCODE -ne 0) {
-      Stop-Deploy "aws cloudfront create-invalidation failed for distribution $webDistributionId."
+    if ($WebMode -eq "cloudfront") {
+      Write-Host ("Invalidating CloudFront distribution {0} (/*)" -f $webDistributionId) -ForegroundColor DarkGray
+      & aws cloudfront create-invalidation --distribution-id $webDistributionId --paths "/*"
+      if ($LASTEXITCODE -ne 0) {
+        Stop-Deploy "aws cloudfront create-invalidation failed for distribution $webDistributionId."
+      }
+    }
+    else {
+      Write-Host "s3-website mode: S3 static website hosting has no CDN cache to invalidate; skipping CloudFront invalidation." -ForegroundColor DarkGray
     }
   }
 
@@ -354,7 +373,8 @@ try {
     Write-Host "Alerts       : open the SNS 'Confirm subscription' email sent to $Email before expecting any alert mail."
   }
   if ($webUrl) {
-    Write-Host ("CORS origin  : re-run with -Origins `"{0}`" once the CloudFront URL is known (currently '{1}')." -f $webUrl, $Origins)
+    $originLabel = if ($WebMode -eq "cloudfront") { "CloudFront URL" } else { "S3 website URL" }
+    Write-Host ("CORS origin  : re-run with -Origins `"{0}`" once the {1} is known (currently '{2}')." -f $webUrl, $originLabel, $Origins)
   }
   Write-Host "Disable timer: .\scripts\deploy.ps1 -StackName $StackName -EnableScheduler false   (or disable the schedule in the EventBridge console)"
   if ($webBucketName) {
