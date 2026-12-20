@@ -1,6 +1,6 @@
 # Fog Mode — submission answers (copy-paste)
 
-Fill `<…>` placeholders with personal details and the final video URL. Replace `__LIVE_DEMO_URL__` with the real deployed CloudFront URL (ending in `/`) once deploy completes. Keep every answer problem-first and plain.
+Fill `<…>` placeholders with personal details and the final video URL. The deployed link below is live (S3 static website hosting, `WebMode=s3-website`; CloudFront pending new-account verification — see the README deployment note). Keep every answer problem-first and plain.
 
 ## 1. Project title (≤ 120 chars)
 
@@ -12,7 +12,7 @@ https://github.com/Ayush24katiyar/fog-mode
 
 ## 3. Deployed link
 
-__LIVE_DEMO_URL__
+http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/
 
 ## 4. YouTube demo video link
 
@@ -24,7 +24,7 @@ Fog Mode answers one winter question: you're taking two trains home and your fir
 
 ## 6. How did you use AWS? (~120–180 words)
 
-Fog Mode runs on AWS in ap-south-1 and deploys from one SAM template (`infra/template.yaml`). EventBridge Scheduler sends a `rate(1 minute)` heartbeat to an evaluate Lambda. That worker reads due trips from DynamoDB (one on-demand table plus a GSI1 index), calls the weather and rail adapters, runs the risk engine, writes the decision back, and re-schedules the next check. On a state transition, the alert Lambda publishes to an SNS email topic (transition-only, 10-minute cooldown). The public API is a FastAPI app on Lambda via Mangum, fronted by API Gateway HTTP API with throttling; async worker failures go to an SQS dead-letter queue via Lambda EventInvokeConfig. CloudWatch Logs keep 7-day retention. The static Next.js site lives in a private S3 bucket served through CloudFront with origin access control and a CloudFront Function URL rewrite. Three Lambdas run on python3.12, arm64, 256 MB.
+Fog Mode runs on AWS in ap-south-1 and deploys from one SAM template (`infra/template.yaml`). EventBridge Scheduler sends a `rate(1 minute)` heartbeat to an evaluate Lambda. That worker reads due trips from DynamoDB (one on-demand table plus a GSI1 index), calls the weather and rail adapters, runs the risk engine, writes the decision back, and re-schedules the next check. On a state transition, the alert Lambda publishes to an SNS email topic (transition-only, 10-minute cooldown). The public API is a FastAPI app on Lambda via Mangum, fronted by API Gateway HTTP API with throttling; async worker failures go to an SQS dead-letter queue via Lambda EventInvokeConfig. CloudWatch Logs keep 7-day retention. The static Next.js site uses the template's default private S3 bucket + CloudFront with origin access control and a URL-rewrite CloudFront Function; this deployment uses the template's `WebMode=s3-website` fallback (S3 static website hosting) because new-account CloudFront access is pending verification. Three Lambdas run on python3.12, arm64, 256 MB.
 
 ## 7. Leader's contributions
 
@@ -40,7 +40,7 @@ No additional members — solo entry.
 - **EventBridge Scheduler:** a 1-minute schedule is simple and predictable for a polling worker.
 - **DynamoDB on-demand:** a single table with a due-trip GSI fits an idle demo workload; no capacity planning.
 - **SNS email:** works well, but the subscription confirmation click is easy to forget before a demo; email only (no SMS) keeps cost and compliance simple.
-- **API Gateway HTTP API + CloudFront + S3 OAC:** cheap and fast; the CloudFront Function `WebUrlRewrite` was needed to map directory URIs to `index.html`, which was not obvious.
+- **API Gateway HTTP API + S3 + CloudFront:** cheap and fast; this deployment uses the template's S3 static website fallback while CloudFront is on a new-account verification hold. In the template's default mode, the CloudFront Function `WebUrlRewrite` maps directory URIs to `index.html`, which was not obvious.
 - **SQS DLQ:** Lambda `EventInvokeConfig` made the async failure path clear, once we knew to use it instead of ad-hoc retries.
 
 ## 10. What did you like about the event / experience?
@@ -59,6 +59,6 @@ Built with AI coding assistance: **OpenCode** (agentic coding harness using suba
 - [ ] LinkedIn: `<LINKEDIN_URL>`
 - [ ] Public resume link: `<RESUME_URL>`
 - [ ] YouTube video link (≤ 3:00, plays signed-out): `<YOUTUBE_URL>`
-- [ ] Deployed demo link (opens signed-out): `__LIVE_DEMO_URL__`
-- [ ] Replace every `__LIVE_DEMO_URL__` and `<…>` placeholder in this file, `README.md`, `docs/VIDEO-SCRIPT.md` as needed
+- [ ] Deployed demo link (opens signed-out): `http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/`
+- [ ] Replace every `<…>` placeholder in this file and `docs/VIDEO-SCRIPT.md` as needed
 - [ ] Submit before the deadline (Sun 20 Dec 2026, 23:59 IST)

@@ -4,7 +4,7 @@
 
 **One job:** a judge who has never heard of Fog Mode should finish the video knowing the problem, seeing the honest decision, and believing the AWS build is real.
 
-**Placeholder:** replace `__LIVE_DEMO_URL__` with the deployed CloudFront URL (ending in `/`) before recording.
+**Deployed demo:** http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/ (S3 static website endpoint, HTTP; `WebMode=s3-website` because this new account is pending CloudFront verification — see the README deployment note).
 
 ## Shot list at a glance
 
@@ -14,14 +14,14 @@
 | 0:20–0:50 | What Fog Mode does | Landing page → `/demo/` preset picker | Enter both legs; get state + odds + next services |
 | 0:50–1:40 | Live demo | `fog-morning-ndls` replay, then `stale-feed`; honesty modal; provenance badge | Watch it decide honestly, tick by tick |
 | 1:40–2:15 | Why it's hard & how | `/how-it-works/` and scenario page side by side | Uncertainty widens; hysteresis; fog prior wired; one fixture everywhere |
-| 2:15–2:45 | AWS | Architecture snippet → terminal/SAM → real SNS email screenshot | EventBridge Scheduler → Lambda → DynamoDB → SNS; S3 + CloudFront |
+| 2:15–2:45 | AWS | Architecture snippet → terminal/SAM → real SNS email screenshot | EventBridge Scheduler → Lambda → DynamoDB → SNS; S3 static website (CloudFront in template) |
 | 2:45–3:00 | Limits & learning | Limits section of README / `/honesty/` | What it is not; what we'd do next |
 
 ---
 
 ## 0:00–0:20 — Hook
 
-**On screen:** Start on a simple title card: **Fog Mode** — *Will you make your connecting train in the fog?* Cut to the landing hero (`__LIVE_DEMO_URL__`). At 0:12, show the official problem line as a lower-third.
+**On screen:** Start on a simple title card: **Fog Mode** — *Will you make your connecting train in the fog?* Cut to the landing hero (`http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/`). At 0:12, show the official problem line as a lower-third.
 
 **Spoken:**
 
@@ -47,7 +47,7 @@
 
 ## 0:50–1:40 — Live demo
 
-**On screen:** Open `__LIVE_DEMO_URL__demo/?preset=fog-morning-ndls` (REPLAY). Let the replay run; zoom on the decision card as it moves **SAFE → WATCH → AT_RISK → MISSED**, then on the next-services card and the counterfactual line. At ~1:12 open `__LIVE_DEMO_URL__demo/?preset=stale-feed`. Point at the stale banner and the state path:
+**On screen:** Open `http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/demo/?preset=fog-morning-ndls` (REPLAY). Let the replay run; zoom on the decision card as it moves **SAFE → WATCH → AT_RISK → MISSED**, then on the next-services card and the counterfactual line. At ~1:12 open `http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/demo/?preset=stale-feed`. Point at the stale banner and the state path:
 
 - `STALE_CAP_WATCH` at 660 s (11 min stale): raw AT_RISK is capped at WATCH.
 - `STALE_HOLD_AT_RISK` at 1380 s (23 min): stale updates cannot clear AT_RISK.
@@ -67,7 +67,7 @@ At ~1:28 open the **Honesty table** modal, then the **REPLAY / SIMULATED** prove
 
 **On screen:** Split screen or quick cuts:
 1. `/how-it-works/` showing `slack = depEst − arrEst − walk`, `pMake = Φ(slack / σ)`, `pLow = Φ(slack / σ − 1.28)`, `σ_stale = min(360 s, hypot(60 s, 0.5·stalenessSec))`, and the hysteresis bands 0.40 / 0.50 / 0.60.
-2. A scenario page (`__LIVE_DEMO_URL__scenarios/fog-morning-ndls/`) showing the tick table.
+2. A scenario page (`http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/scenarios/fog-morning-ndls/`) showing the tick table.
 3. Quick terminal flash: `uv run pytest -q` → **334 passed**; and the scenario generator line (`gen_web_scenarios.py`).
 
 **Spoken:**
@@ -82,11 +82,11 @@ At ~1:28 open the **Honesty table** modal, then the **REPLAY / SIMULATED** prove
 
 ## 2:15–2:45 — AWS
 
-**On screen:** Architecture snippet from the README (browser → CloudFront → S3; API Gateway HTTP API → API Lambda → DynamoDB; EventBridge Scheduler 1/min → Evaluate Lambda → DynamoDB → Alert Lambda → SNS). Cut to a terminal or slide listing the stack, then a **real received SNS alert email** screenshot (subject and the at-risk line visible), then `__LIVE_DEMO_URL__` in a browser address bar.
+**On screen:** Architecture snippet from the README (browser → S3 static website; CloudFront in template; API Gateway HTTP API → API Lambda → DynamoDB; EventBridge Scheduler 1/min → Evaluate Lambda → DynamoDB → Alert Lambda → SNS). Cut to a terminal or slide listing the stack, then a **real received SNS alert email** screenshot (subject and the at-risk line visible), then `http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/` in a browser address bar.
 
 **Spoken:**
 
-> "On AWS, an EventBridge Scheduler heartbeat runs every minute into the evaluate Lambda. It pulls the adapters, runs the same risk engine, writes the decision to one DynamoDB table with a due-trip index, and on a state transition the alert Lambda publishes to SNS email. The public API is FastAPI on Lambda behind API Gateway HTTP API. The site is a Next.js static export in a private S3 bucket behind CloudFront. It all deploys from one SAM template in Mumbai — ap-south-1."
+> "On AWS, an EventBridge Scheduler heartbeat runs every minute into the evaluate Lambda. It pulls the adapters, runs the same risk engine, writes the decision to one DynamoDB table with a due-trip index, and on a state transition the alert Lambda publishes to SNS email. The public API is FastAPI on Lambda behind API Gateway HTTP API. The site is a Next.js static export served from S3 — S3 static website hosting in this deployment, with CloudFront as the template default. It all deploys from one SAM template in Mumbai — ap-south-1."
 >
 > "Here's the alert email I actually received, and here's the public demo."
 
@@ -106,7 +106,7 @@ At ~1:28 open the **Honesty table** modal, then the **REPLAY / SIMULATED** prove
 
 ## Prep checklist (before recording)
 
-- [ ] Deployed site is live at `__LIVE_DEMO_URL__`; replace every `__LIVE_DEMO_URL__` in this script, `README.md` and `docs/SUBMISSION.md`.
+- [ ] Deployed site is live at `http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/`.
 - [ ] Landing hero, `/demo/`, `/how-it-works/`, `/honesty/` and one scenario page open signed-out in a clean browser window (no extensions, no bookmarks bar). Zoom 110–125% for readable text.
 - [ ] Replays behave: `fog-morning-ndls` runs SAFE → WATCH → AT_RISK → MISSED; `stale-feed` shows `STALE_CAP_WATCH` at 660 s, `STALE_HOLD_AT_RISK` at 1380 s, then fresh clear at 1500 s.
 - [ ] A real alert email is in the inbox with subject and body readable; crop out personal details.

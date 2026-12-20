@@ -110,7 +110,8 @@ static image.
 - As deployed by `../infra/template.yaml`: `WebBucket` is private (no static website hosting config, SSE-S3,
   public access blocked); `WebDistribution` uses OAC (default `PriceClass_200`) and `WebUrlRewrite` is a CloudFront
   Function (`cloudfront-js-2.0`, viewer-request) that appends `index.html` for directory URIs. 403/404 responses map
-  to `/404.html` with HTTP 404 (do not return 200 for missing pages — it creates soft 404s).
+  to `/404.html` with HTTP 404 (do not return 200 for missing pages — it creates soft 404s). The live deployment uses
+  `-WebMode s3-website` (S3 static website hosting; `cloudfront` is the template default); see `../infra/README.md` → WebMode.
 - `../scripts/deploy.ps1` bakes `NEXT_PUBLIC_API_BASE` (= `ApiUrl`) and `NEXT_PUBLIC_SITE_URL` (= `WebUrl` or
   `-SiteUrl`), runs `npm install` + `npm run build` here, syncs `out/` to `WebBucket` with `--delete`, and
   invalidates `/*` on the CloudFront distribution.

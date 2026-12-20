@@ -31,17 +31,19 @@ The facts behind that moment, each measured, inferred or simulated with its basi
 
 ## Try the demo
 
-**Live demo:** __LIVE_DEMO_URL__
+**Live demo:** http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/
+
+Served by S3 static website hosting (`WebMode=s3-website`, HTTP only) because this new AWS account is pending CloudFront verification; the template default is private S3 + CloudFront (see the deployment note under *How Fog Mode uses AWS*).
 
 Public, no sign-in. Five replays, each a deep link into the demo:
 
 | Scenario | What happens | Link |
 |---|---|---|
-| `fog-morning-ndls` (`REPLAY`) | 12952 → 12002 at New Delhi: SAFE → WATCH → AT_RISK → MISSED in a fog-stretched change | __LIVE_DEMO_URL__demo/?preset=fog-morning-ndls |
-| `tight-change-howrah` | 12840's platform flips 1 → 3 (walk 3 → 7 min), then back: WATCH → AT_RISK → WATCH | __LIVE_DEMO_URL__demo/?preset=tight-change-howrah |
-| `last-train-home` | Midnight rollover and last-service escalation at New Delhi: SAFE → AT_RISK → MISSED | __LIVE_DEMO_URL__demo/?preset=last-train-home |
-| `stale-feed` | Feed silent for 11 minutes: `STALE_CAP_WATCH` at 660 s, `STALE_HOLD_AT_RISK` at 1380 s, fresh clear at 1500 s | __LIVE_DEMO_URL__demo/?preset=stale-feed |
-| `both-legs-late` | Leg 1 18 min late, leg 2 12 min late too — slack recovers, two-step exit to SAFE | __LIVE_DEMO_URL__demo/?preset=both-legs-late |
+| `fog-morning-ndls` (`REPLAY`) | 12952 → 12002 at New Delhi: SAFE → WATCH → AT_RISK → MISSED in a fog-stretched change | http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/demo/?preset=fog-morning-ndls |
+| `tight-change-howrah` | 12840's platform flips 1 → 3 (walk 3 → 7 min), then back: WATCH → AT_RISK → WATCH | http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/demo/?preset=tight-change-howrah |
+| `last-train-home` | Midnight rollover and last-service escalation at New Delhi: SAFE → AT_RISK → MISSED | http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/demo/?preset=last-train-home |
+| `stale-feed` | Feed silent for 11 minutes: `STALE_CAP_WATCH` at 660 s, `STALE_HOLD_AT_RISK` at 1380 s, fresh clear at 1500 s | http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/demo/?preset=stale-feed |
+| `both-legs-late` | Leg 1 18 min late, leg 2 12 min late too — slack recovers, two-step exit to SAFE | http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/demo/?preset=both-legs-late |
 
 The same five scenarios also have static write-ups under `/scenarios/`, the full maths is at `/how-it-works/` and the honesty ledger at `/honesty/`.
 
@@ -54,7 +56,7 @@ The same five scenarios also have static write-ups under `/scenarios/`, the full
 - **Provenance everywhere.** Every decision is labelled LIVE ● / REPLAY ◐ / SIMULATED ○; every source is measured / inferred / guessed with its age. One honesty table.
 - **UNKNOWN only for missing data** — never for staleness alone.
 
-Sample from the honesty table ([full table on `/honesty/`](__LIVE_DEMO_URL__honesty/)):
+Sample from the honesty table ([full table on `/honesty/`](http://fog-mode-webbucket-pbixaaup7afb.s3-website.ap-south-1.amazonaws.com/honesty/)):
 
 | Claim | Basis | Source |
 |---|---|---|
@@ -79,15 +81,18 @@ Full maths and formulas: `/how-it-works/`. Honesty ledger, data-source licences 
 | API Gateway HTTP API | `/api/*` routes + OPTIONS preflight; throttle burst 50 / rate 25 |
 | SQS DLQ + Lambda `EventInvokeConfig` | async failures of both workers after 2 retries; 14-day retention |
 | CloudWatch Logs | one log group per Lambda, 7-day retention |
-| S3 (private, OAC) + CloudFront | Next.js static export; `PriceClass_200`; CloudFront Function `WebUrlRewrite` (cloudfront-js-2.0, viewer-request) appends `index.html` for directory URIs |
-| SAM (`infra/template.yaml`, `ap-south-1`) | 20 resources / 8 parameters / 10 outputs; estimated ~$0.25/month at hackathon scale, mostly free tier |
+| S3 + CloudFront (or S3 static website) | Next.js static export. Template default (`WebMode=cloudfront`): private bucket + OAC + `PriceClass_200` + CloudFront Function `WebUrlRewrite` (cloudfront-js-2.0, viewer-request) appends `index.html` for directory URIs. Live demo: `WebMode=s3-website` (S3 static website hosting, public-read bucket policy, HTTP only) — see deployment note |
+| SAM (`infra/template.yaml`, `ap-south-1`) | 21 resources / 9 parameters / 10 outputs; estimated ~$0.25/month at hackathon scale, mostly free tier |
 
-Scripts: `scripts/build-lambda.ps1` builds the arm64 bundle in `dist-lambda/`; `scripts/deploy.ps1` runs preflight, tests, `sam deploy`, `npm run build` and the S3 sync + CloudFront invalidation. Region `ap-south-1`.
+Scripts: `scripts/build-lambda.ps1` builds the arm64 bundle in `dist-lambda/`; `scripts/deploy.ps1` runs preflight, tests, `sam deploy`, `npm run build` and the S3 sync (plus a CloudFront invalidation in `cloudfront` mode). Region `ap-south-1`.
+
+**Deployment note (live demo):** the live stack runs with `WebMode=s3-website`. S3 static website hosting serves the same Next.js export over HTTP (ACLs blocked, ownership `BucketOwnerEnforced`, public-read bucket policy only). The template default is `cloudfront` (private bucket, OAC, `WebUrlRewrite`); we switched because a brand-new AWS account cannot create CloudFront resources until account verification clears (AWS: up to two days). Switching back is `.\scripts\deploy.ps1 -WebMode cloudfront`.
 
 ## Architecture
 
 ```
-browser → CloudFront → S3 (Next.js static export)                 ← public demo, no sign-in
+browser → S3 static website (Next.js static export)                ← public demo, no sign-in
+           (template default: CloudFront → private S3)
    │
    └─ /api/* → API Gateway HTTP API → ApiFunction (FastAPI + Mangum) → DynamoDB
 
