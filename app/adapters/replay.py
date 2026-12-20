@@ -64,10 +64,10 @@ PRESET_BLURBS: dict[str, str] = {
     ),
     "tight-change-howrah": (
         "Same-island change at Howrah — until 12840's platform flips from 1 to 3 "
-        "and the walk triples."
+        "and the walk jumps from 3 to 7 minutes."
     ),
     "last-train-home": (
-        "A late train into Kanpur and the 00:05 last departure — midnight rollover "
+        "A late train into Delhi and the 00:05 last departure — midnight rollover "
         "and last-service escalation."
     ),
     "stale-feed": (

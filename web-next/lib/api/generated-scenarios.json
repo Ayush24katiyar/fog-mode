@@ -1262,7 +1262,7 @@
     {
       "id": "tight-change-howrah",
       "title": "Tight change at Howrah",
-      "blurb": "Same-island change at Howrah — until 12840's platform flips from 1 to 3 and the walk triples.",
+      "blurb": "Same-island change at Howrah — until 12840's platform flips from 1 to 3 and the walk jumps from 3 to 7 minutes.",
       "label": "SIMULATED",
       "dataAgeHint": "Feed 25 s old at start · 4 updates · WATCH → AT_RISK → WATCH",
       "statePath": [
@@ -1890,7 +1890,7 @@
     {
       "id": "last-train-home",
       "title": "Last train home",
-      "blurb": "A late train into Kanpur and the 00:05 last departure — midnight rollover and last-service escalation.",
+      "blurb": "A late train into Delhi and the 00:05 last departure — midnight rollover and last-service escalation.",
       "label": "SIMULATED",
       "dataAgeHint": "Feed 30 s old at start · 7 updates · SAFE → AT_RISK → MISSED",
       "statePath": [
