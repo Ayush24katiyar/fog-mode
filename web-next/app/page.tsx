@@ -145,7 +145,7 @@ export default function HomePage() {
           <li>
             <strong>Platform changes are not one number.</strong> A same-island change is 3 minutes; an estimated
             cross-footbridge change at New Delhi (16 platforms) is 12 minutes; at Howrah a platform flip from 1 to 3
-            turns a 3-minute walk into 7.
+            turns a 3-minute walk into 7 (simulated).
           </li>
         </ul>
       </section>

@@ -12,12 +12,12 @@ Stack tags: EventBridge, Lambda, DynamoDB, SNS. Theme: winter and the festive se
 
 **The winter moment — who this is for.** It is a December evening. A student is taking two trains home. The first train runs late in fog, the junction's platform can change, and the connection is 15–20 minutes. Do you sprint over the footbridge or give up and book the next train?
 
-The facts behind that moment, all measured and kept in this repo:
+The facts behind that moment, each measured, inferred or simulated with its basis shown:
 
 - Fog season is Dec–Feb. **06:00–09:00 IST was the worst fog band in every one of the 12 station-months measured** (Delhi, Lucknow, Patna and Amritsar airport METAR proxies, Dec 2025–Feb 2026).
 - December 2025, share of hours with visibility under 1 km: **Delhi 33.7%, Lucknow 34.7%, Patna 27.5%, Amritsar 53.2%**.
 - **Patna 07:00: fog risk 0.336 → +8 min walk buffer** and a suggestion to book one earlier service.
-- Platform changes vary: a same-island change is 3 minutes; an estimated cross-footbridge change at New Delhi (16 platforms) is 12 minutes. At Howrah a flip from platform 1 to 3 turns a 3-minute walk into 7.
+- Platform changes vary: a same-island change is 3 minutes; an estimated cross-footbridge change at New Delhi (16 platforms) is 12 minutes. At Howrah a flip from platform 1 to 3 turns a 3-minute walk into 7 (simulated).
 - Winter delay context (pjay-in/indian-railways-delays, CC BY 4.0, 28.5M rows, only 3 winter days sampled) is **measured context only — not an input to pMake or σ (the fog prior is wired; the delay prior is not)**.
 
 ## What Fog Mode does
@@ -198,13 +198,9 @@ Built for **WeMakeDevs Winter Hacks** (Bharat Builds Tour Event 03, with AWS Bui
 
 Generated into `web-next/lib/api/generated-scenarios.json` by `scripts/gen_web_scenarios.py`; each tick's decision is the engine's Decision JSON verbatim.
 
-## Competition context
+## Event context
 
-Measured 2026-12-19: ~100 public Fog Mode repos on GitHub (a floor; estimated ~80–90 unique teams), plus strong rivals such as `Suhas1010/fog-mode`, `KAILASH-SOU/railGuard` and `Sarcastic-Soul/fog-mode`.
-
-- **Table stakes most rivals have:** two-leg input, slack arithmetic, stale band, next-service list, SNS/email alert, Lambda + DynamoDB + EventBridge, replay/demo mode, architecture diagram.
-- **White space almost none have:** labelled REPLAY fixtures with ground truth + provenance + honesty table; number-checked code-decided wording; a sourced 15-station platform-change fixture; an explicit stale rule (stale never raises AT_RISK; AT_RISK held until fresh evidence); hysteresis visualised; a public no-sign-in instant replay; a wired fog prior with the winter delay prior honestly labelled as measured context only.
-- **Why this is hard:** in Indian Railways no product we found pre-warns on a two-leg connection with the uncertainty and the "we don't know yet" state stated plainly.
+Built for WeMakeDevs Winter Hacks (Bharat Builds Tour Event 03 with AWS Builder Center), December 2026.
 
 ## Edge cases
 

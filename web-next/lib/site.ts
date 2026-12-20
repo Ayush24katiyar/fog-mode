@@ -10,7 +10,7 @@ export const SITE_LOCALE = "en_IN";
 
 export const SITE_TAGLINE = "Two trains. One connection. No fog.";
 export const SITE_POSITIONING =
-  "Fog Mode is the only trip companion that tells you when it does not know whether your connection is safe.";
+  "Fog Mode tells you plainly when it does not know whether your connection is safe.";
 
 export const SITE_DEFAULT_TITLE = "Fog Mode — will you make your connecting train in the fog?";
 export const SITE_DEFAULT_DESCRIPTION =

@@ -1,6 +1,6 @@
 # Fog Mode — 3-minute demo video script
 
-**Target length:** 2:55 (hard cap 3:00). **Format:** 1920×1080, 30 fps, clean voice audio, no music bed louder than speech.
+**Hard cap:** 3:00. Aim to land at 2:50–2:55 (the times in the table add up to 3:00 — trim the closing if needed). **Format:** 1920×1080, 30 fps, clean voice audio, no music bed louder than speech.
 
 **One job:** a judge who has never heard of Fog Mode should finish the video knowing the problem, seeing the honest decision, and believing the AWS build is real.
 

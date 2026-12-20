@@ -1,6 +1,6 @@
 # Fog Mode — Build Plan & Edge-Case Coverage
 
-> Frozen 2026-12-19. Companions: [README](../README.md), [EDGE-CASES](EDGE-CASES.md), [COPY-DECK](COPY-DECK.md), [DATA](DATA.md). Deadline: Sun 20 Dec 2026, 23:59 IST. All figures measured 2026-12-19 unless labelled inferred/guessed.
+> Plan snapshot frozen 2026-12-19; current verified test counts live in the README and test suite. Companions: [README](../README.md), [EDGE-CASES](EDGE-CASES.md), [COPY-DECK](COPY-DECK.md), [DATA](DATA.md). Deadline: Sun 20 Dec 2026, 23:59 IST. All figures measured 2026-12-19 unless labelled inferred/guessed.
 
 ## 1. Scope freeze
 
@@ -16,7 +16,7 @@
 - Alert delivery: SNS email only (`AlertEmail` parameter); transition-only; DLQ + idempotency via conditional write on `evidenceSeq`.
 - AWS (ap-south-1): `infra/template.yaml` = SAM (20 resources, 8 parameters, 10 outputs) — DynamoDB on-demand single table + GSI1 (due trips); HTTP API (throttle burst 50 / rate 25); 3 Lambdas python3.12 arm64 256 MB (`app.api.lambda_handler.handler`, `app.worker.evaluate.handler`, `app.worker.alert.handler`; CodeUri `../dist-lambda`; timeouts 10 / 30 / 30 s); EventBridge Scheduler `rate(1 minute)` (conditional `EnableScheduler`); SNS email only (`AlertEmail` parameter); SQS DLQ + Lambda `EventInvokeConfig`; CloudWatch log groups (7-day retention); private S3 `WebBucket` + CloudFront `WebDistribution` (OAC, default `PriceClass_200`) + `WebUrlRewrite` CloudFront Function (`cloudfront-js-2.0`, viewer-request, appends `index.html` for directory URIs) + bucket policy. Web = Next.js 16 static export (`web-next/out/`).
 - Public no-sign-in demo: 5 preset trips + one-click "make my connection late" replay + honesty table.
-- Tests: 5 golden scenarios + property tests, adapter contract tests, API validation, idempotency, wording number-check. Engine has 142 pytest tests at last run (`tests/test_*.py`); the service-layer/API/worker suite is being completed concurrently.
+- Tests: 5 golden scenarios + property tests, adapter contract tests, API validation, idempotency, wording number-check. 334 tests passing at last run (`tests/test_*.py`); the suite is complete.
 - Docs: README, PLAN, EDGE-CASES, COPY-DECK, DATA, architecture diagram + service->job table + limits.
 
 ### P1 — if ahead
@@ -35,7 +35,7 @@ Telegram -> Polly -> Bedrock explainer -> in-app banner (SNS only) -> CDN extras
 - **Backend:** Python 3.12 + `uv` (`pyproject.toml`, `uv.lock`): FastAPI + Mangum, pydantic v2, httpx, boto3 (runtime-provided in Lambda; pruned from the bundle); dev: pytest, ruff.
 - **Frontend:** `web-next/` — Next.js 16 App Router (React 19, TypeScript 7) with `output: 'export'`, `trailingSlash: true` -> static `out/` on S3 + CloudFront.
 - **Infra:** AWS SAM (`infra/template.yaml`), region `ap-south-1`; `scripts/build-lambda.ps1` builds `dist-lambda/`; `scripts/deploy.ps1` deploys the stack and the static site.
-- **Engine status:** engine tests: `tests/test_*.py` (142 passing at last run). The service-layer/API/worker test suite is being completed concurrently; no count is claimed for it here.
+- **Test status:** `tests/test_*.py` — 334 tests passing at last run; the suite is complete.
 
 ### File layout (Python 3.12 + uv, Next.js 16 static export, SAM)
 ```
@@ -120,7 +120,7 @@ Top 5 most-missed (must be in tests and the video):
 
 ## 4. Test matrix
 
-These rows are **required coverage**, not an implemented-test count. Engine status: 142 pytest tests passing at last run (`tests/test_*.py`). The service-layer/API/worker test suite is being completed concurrently — no test count is claimed for it here.
+These rows are **required coverage**, not an implemented-test count. Test status: 334 tests passing at last run (`tests/test_*.py`); the suite is complete.
 
 - **Engine (required):** the 5 golden scenarios in `fixtures/scenarios/*.json`, asserted tick by tick against each fixture's `expected` list:
   - `fog-morning-ndls` — SAFE → WATCH → AT_RISK ×4 → MISSED; REPLAY ground truth.
