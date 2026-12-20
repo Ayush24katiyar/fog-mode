@@ -385,7 +385,27 @@ console.log(`${indexable.length} indexable pages, ${seenTitles.size} unique titl
 section("Crawlable content (visible text in static HTML)");
 const home = pages.get("index.html");
 if (home) {
+  const homeTitle = "Fog Mode — will you make your connecting train in the fog?";
+  const homeDescription =
+    "Two trains home, the first late in winter fog. Fog Mode shows whether you'll make the connection, the next trains you can catch, and when it doesn't know yet.";
+  check(home.title === homeTitle, `home: title "${home.title}" != "${homeTitle}"`);
+  check(home.title.length <= 60, `home: title is ${home.title.length} chars (expected <= 60)`);
+  check(home.description === homeDescription, "home: meta description is not the problem-first description");
+  check(
+    home.description.length >= 110 && home.description.length <= 160,
+    `home: meta description is ${home.description.length} chars (expected 110-160)`
+  );
   const homePhrases = [
+    "Fog Mode · connection safety for two-leg winter journeys",
+    "You're taking two trains home and your first train is running late.",
+    "Fog Mode tells you whether you'll make the connection in winter fog — before you sprint — shows the next trains you can still catch, and says honestly when it doesn't know yet.",
+    "Try the 30-second replay",
+    "How it decides",
+    "The winter moment — who this is for",
+    "06:00–09:00 IST was the worst fog band in every one of the 12 station-months measured",
+    "Visibility at Delhi's airport proxy was under 1 km in 33.7% of December 2025 hours (Lucknow 34.7%, Patna 27.5%, Amritsar 53.2%).",
+    "Patna 07:00: fog risk 0.336 → +8 min walk buffer",
+    "at Howrah a platform flip from 1 to 3 turns a 3-minute walk into 7.",
     "Fog Mode is the only trip companion that tells you when it does not know whether your connection is safe.",
     "Two trains. One connection. No fog.",
     "The problem",
@@ -424,7 +444,9 @@ if (home) {
 const demo = pages.get("demo/index.html");
 if (demo) {
   const demoPhrases = [
-    "Know before the platform sprint.",
+    "Fog Mode · interactive demo · public, no sign-in",
+    "You're taking two trains home and your first train is running late.",
+    "Fog Mode tells you whether you'll make the connection in winter fog — before you sprint",
     "Loading the interactive demo",
     "The interactive replay needs JavaScript",
     ...SCENARIO_IDS.map((id) => SCENARIO_TITLES[id]),
@@ -488,6 +510,8 @@ for (let index = 0; index < SCENARIO_IDS.length; index += 1) {
 const how = pages.get("how-it-works/index.html");
 if (how) {
   const howPhrases = [
+    "Will you make your connection in the fog?",
+    "Two trains home, the first running late in winter fog, and a platform that can change at the junction.",
     "slack = depEst − arrEst − walk",
     "σ = max(60 s, hypot(σ_arr_eff, σ_walk, σ_dep))",
     "pMake = Φ(slack / σ)",

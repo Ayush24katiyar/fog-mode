@@ -99,3 +99,26 @@ Note: pLow (90% worst case) is a probability line, not a subtraction from slack.
 1. Counterfactual close in every alert: "If you're on platform 14 by 21:36, you make it." (reach-by = depEst − 120 s; platform clause omitted if unknown).
 2. Freshness made visible: a ring that empties, plus "22 min ago" beside every claim.
 3. Platform provenance chips: "PF 12" observed · "PF 12*" tentative · "PF ?" unknown; shown only when present in the decision JSON, never cached.
+
+## 9. Final hero & README opener (shipped)
+
+Lead with the winter moment and the person, not the maths. Honesty and maths sit below the problem under "Why you can trust it". Every time the name **Fog Mode** appears as a pitch line, it sits next to a one-line plain explanation.
+
+- **Landing hero H1:** You're taking two trains home and your first train is running late.
+- **Landing hero subline:** Fog Mode tells you whether you'll make the connection in winter fog — before you sprint — shows the next trains you can still catch, and says honestly when it doesn't know yet.
+- **Hero eyebrow:** Fog Mode · connection safety for two-leg winter journeys
+- **Hero CTAs:** "Try the 30-second replay" → `/demo/` · "How it decides" → `/how-it-works/`
+- **Under-hero block:** The winter moment — who this is for (the student, two trains home, December fog, 15–20 minute connection; measured facts: 06:00–09:00 IST worst fog band in all 12 station-months; Delhi 33.7% / Lucknow 34.7% / Patna 27.5% / Amritsar 53.2% of Dec 2025 hours under 1 km; Patna 07:00 fog risk 0.336 → +8 min buffer; Howrah walk 3 → 7 min on a 1 → 3 platform flip).
+- **Site meta title:** Fog Mode — will you make your connecting train in the fog?
+- **Site meta description:** Two trains home, the first late in winter fog. Fog Mode shows whether you'll make the connection, the next trains you can catch, and when it doesn't know yet.
+- **Demo hero H1:** same as landing hero H1. **Demo eyebrow:** Fog Mode · interactive demo · public, no sign-in.
+- **`/how-it-works/` H1:** Will you make your connection in the fog? Its lead names the two trains, the late first train, the fog and the platform change before the first formula.
+- **README first lines:**
+
+  ```markdown
+  # Fog Mode
+
+  **Will you make your connecting train in the fog?** Fog Mode tells you before you sprint — and says honestly when it doesn't know yet.
+  ```
+
+- **Keep intact:** the fog prior is wired; the winter delay prior is measured context only — not an input to pMake or σ (the fog prior is wired; the delay prior is not).

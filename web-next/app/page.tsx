@@ -9,7 +9,6 @@ import {
   SITE_DEFAULT_DESCRIPTION,
   SITE_DEFAULT_TITLE,
   SITE_POSITIONING,
-  SITE_TAGLINE,
 } from "@/lib/site";
 
 export const metadata: Metadata = pageMetadata({
@@ -93,29 +92,62 @@ export default function HomePage() {
       <JsonLd data={faqJsonLd(LANDING_FAQS)} />
 
       <section className="card landing-hero" aria-labelledby="hero-title">
-        <p className="eyebrow">Connection safety for two-leg winter journeys</p>
+        <p className="eyebrow">Fog Mode · connection safety for two-leg winter journeys</p>
         <h1 id="hero-title" className="landing-hero__title">
-          Know before the platform sprint.
+          You're taking two trains home and your first train is running late.
         </h1>
-        <p className="positioning">{SITE_POSITIONING}</p>
-        <p className="landing-hero__tagline">{SITE_TAGLINE}</p>
         <p className="landing-hero__lead">
-          Enter both trains. Fog Mode combines delay and platform updates with a station-specific platform-change
-          estimate, then tells you the probability you make the connection, the 90% worst case, and the next trains you
-          could catch. When the data goes stale, it says so instead of guessing.
+          Fog Mode tells you whether you'll make the connection in winter fog — before you sprint — shows the next
+          trains you can still catch, and says honestly when it doesn't know yet.
         </p>
         <div className="cta-row">
           <Link className="primary-button" href="/demo/">
-            Open the interactive demo →
+            Try the 30-second replay →
           </Link>
           <Link className="secondary-button" href="/how-it-works/">
-            How the maths works
+            How it decides
           </Link>
         </div>
         <p className="landing-hero__note">
-          Public, no sign-in. The demo replays labelled SIMULATED ○ fixtures through the same decision rules as the
-          engine — nothing pretends to be a live feed.
+          Public, no sign-in. The demo replays five labelled SIMULATED ○ and REPLAY ◐ fixtures through the same decision
+          rules as the engine — nothing pretends to be a live feed.
         </p>
+      </section>
+
+      <section className="card page-card" aria-labelledby="moment-title">
+        <div className="section__head">
+          <h2 id="moment-title" className="section__title">
+            The winter moment — who this is for
+          </h2>
+          <p className="section__sub">
+            A student, two trains home, December fog, and one decision at the junction.
+          </p>
+        </div>
+        <p className="page-lead">
+          It's a December evening and you're heading home on two trains. The first train runs late in fog. The
+          junction's platform can change while you're still on board. Your connection is 15–20 minutes. Do you sprint
+          over the footbridge — or give up and book the next train?
+        </p>
+        <ul className="plain-list">
+          <li>
+            <strong>Fog is a morning problem, Dec–Feb.</strong> 06:00–09:00 IST was the worst fog band in every one of
+            the 12 station-months measured (Delhi, Lucknow, Patna and Amritsar airport METAR proxies, Dec 2025–Feb
+            2026).
+          </li>
+          <li>
+            <strong>December is the thick of it.</strong> Visibility at Delhi's airport proxy was under 1 km in 33.7%
+            of December 2025 hours (Lucknow 34.7%, Patna 27.5%, Amritsar 53.2%).
+          </li>
+          <li>
+            <strong>Fog makes the change slower.</strong> Patna 07:00: fog risk 0.336 → +8 min walk buffer and a
+            suggestion to book one earlier service.
+          </li>
+          <li>
+            <strong>Platform changes are not one number.</strong> A same-island change is 3 minutes; an estimated
+            cross-footbridge change at New Delhi (16 platforms) is 12 minutes; at Howrah a platform flip from 1 to 3
+            turns a 3-minute walk into 7.
+          </li>
+        </ul>
       </section>
 
       <section aria-labelledby="problem-title">
@@ -239,6 +271,7 @@ export default function HomePage() {
             </article>
           ))}
         </div>
+        <p className="positioning">{SITE_POSITIONING}</p>
         <ul className="invariant-list" aria-label="Engine invariants">
           {INVARIANT_NOTES.map((note) => (
             <li key={note.invariant}>

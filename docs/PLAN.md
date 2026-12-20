@@ -58,7 +58,7 @@ docs/        PLAN.md EDGE-CASES.md COPY-DECK.md DATA.md
 
 ### Commands
 - Backend: `uv sync`; `uv run pytest -q`; `uv run ruff check app tests`; local API: `uv run fastapi dev app/main.py`.
-- Frontend (`cd web-next`): `npm install`; `npm run typecheck` (`npx tsc --noEmit`); `npm run build`; `npm run check:seo` (958 checks at last run; 10 indexable pages; also checks generated scenarios against golden states). Regenerate mock scenarios from the repo root with `uv run python scripts/gen_web_scenarios.py`.
+- Frontend (`cd web-next`): `npm install`; `npm run typecheck` (`npx tsc --noEmit`); `npm run build`; `npm run check:seo` (976 checks at last run; 10 indexable pages; also checks generated scenarios against golden states). Regenerate mock scenarios from the repo root with `uv run python scripts/gen_web_scenarios.py`.
 - Deploy: `.\scripts\build-lambda.ps1` (uv export `--frozen --no-dev --no-emit-project --no-hashes`, prunes boto3/botocore, `uv pip install --target dist-lambda --python-platform aarch64-unknown-linux-gnu --python-version 3.12 --only-binary :all:`, copies `app\`). `.\scripts\deploy.ps1`: preflight uv/node/npm/aws/sam -> `uv run pytest -q` unless `-SkipTests` -> build-lambda -> `sam validate`/`sam deploy` from `infra\` -> read outputs `ApiUrl`/`WebBucketName`/`WebDistributionId`/`WebUrl` -> bake `NEXT_PUBLIC_API_BASE`/`NEXT_PUBLIC_SITE_URL` -> `npm install` + `npm run build` in `web-next\` -> `aws s3 sync out s3://bucket --delete` -> CloudFront invalidation `/*`.
 
 ### DynamoDB single table

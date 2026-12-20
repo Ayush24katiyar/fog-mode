@@ -18,7 +18,7 @@ const DESCRIPTION =
   "The Fog Mode decision maths for humans and judges: slack, sigma, pMake, the 90% worst case pLow, pLow-based hysteresis, the stale rule, next-service catchability and a worked NDLS example.";
 
 export const metadata: Metadata = pageMetadata({
-  title: "How it works — the decision maths for humans",
+  title: "How Fog Mode decides — the maths, plainly",
   description: DESCRIPTION,
   path: PATH,
 });
@@ -28,7 +28,7 @@ export default function HowItWorksPage() {
     <main className="page-main" id="main">
       <JsonLd
         data={techArticleJsonLd({
-          headline: "How Fog Mode works — the decision maths for humans",
+          headline: "How Fog Mode decides whether you'll make the connection",
           description: DESCRIPTION,
           path: PATH,
           datePublished: "2026-12-20",
@@ -47,12 +47,13 @@ export default function HowItWorksPage() {
       <JsonLd data={faqJsonLd(HOW_IT_WORKS_FAQS)} />
 
       <header className="scenario-head">
-        <p className="eyebrow">How it works</p>
-        <h1 className="page-title">The decision maths, for humans</h1>
+        <p className="eyebrow">How it decides</p>
+        <h1 className="page-title">Will you make your connection in the fog?</h1>
         <p className="page-lead">
-          Fog Mode turns two trains, a change station and a patchy feed into one state, one probability you make it and
-          one 90% worst case. Every number on screen is produced by these formulas — there is no separate confidence
-          score and no hand-written number in the wording.
+          Two trains home, the first running late in winter fog, and a platform that can change at the junction.
+          Fog Mode turns the two legs, the change station and a patchy feed into one state, the probability you make
+          it and a 90% worst case. Everything below is the arithmetic behind that answer — the same formulas the
+          engine, the replay and the tests run.
         </p>
         <div className="cta-row">
           <Link className="primary-button" href="/demo/">

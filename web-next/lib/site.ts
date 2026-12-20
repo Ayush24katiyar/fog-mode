@@ -12,9 +12,9 @@ export const SITE_TAGLINE = "Two trains. One connection. No fog.";
 export const SITE_POSITIONING =
   "Fog Mode is the only trip companion that tells you when it does not know whether your connection is safe.";
 
-export const SITE_DEFAULT_TITLE = "Fog Mode — know before the platform sprint";
+export const SITE_DEFAULT_TITLE = "Fog Mode — will you make your connecting train in the fog?";
 export const SITE_DEFAULT_DESCRIPTION =
-  "Fog Mode is a connection-risk companion for two-leg Indian Railways journeys in winter fog: probability you make it, 90% worst case, platform-change estimates, the next services you could catch, and an honest stale-data rule.";
+  "Two trains home, the first late in winter fog. Fog Mode shows whether you'll make the connection, the next trains you can catch, and when it doesn't know yet.";
 
 export const SITE_KEYWORDS = [
   "Fog Mode",

@@ -22,7 +22,7 @@ npm install
 npm run dev        # http://localhost:3000 — /demo uses embedded mock fixtures until an API answers
 npm run typecheck  # tsc --noEmit
 npm run build      # static export -> out/  (route table below)
-npm run check:seo  # verifies out/ + generated scenarios (958 checks at last run: metadata, JSON-LD, uniqueness, sitemap, robots, OG image, crawlable copy, golden states)
+npm run check:seo  # verifies out/ + generated scenarios (976 checks at last run: metadata, JSON-LD, uniqueness, sitemap, robots, OG image, crawlable copy, golden states)
 ```
 
 To look at the exported site without Next: `npx serve out` (or any static file server; keep the trailing slash on

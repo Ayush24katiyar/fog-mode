@@ -22,13 +22,13 @@ function DemoFallback() {
   return (
     <div className="home">
       <section className="hero card" aria-labelledby="hero-title">
-        <p className="eyebrow">Interactive demo · public, no sign-in</p>
+        <p className="eyebrow">Fog Mode · interactive demo · public, no sign-in</p>
         <h1 id="hero-title" className="hero__title">
-          Know before the platform sprint.
+          You're taking two trains home and your first train is running late.
         </h1>
         <p className="hero__lead">
-          Enter both trains. Fog Mode watches patchy updates and warns you before your change is at risk — with the
-          next train you could take. When the data goes stale, it says so instead of guessing.
+          Fog Mode tells you whether you'll make the connection in winter fog — before you sprint — shows the next
+          trains you can still catch, and says honestly when it doesn't know yet.
         </p>
         <p className="mode-note" role="status">
           Loading the interactive demo…
