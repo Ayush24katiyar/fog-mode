@@ -7,6 +7,8 @@ import { RecentTrips } from "@/components/landing/RecentTrips";
 import { StationBoard } from "@/components/landing/StationBoard";
 import { HowSection } from "@/components/landing/HowSection";
 import { SectionRail } from "@/components/landing/SectionRail";
+import { HeroClock } from "@/components/landing/HeroClock";
+import { HeroCopyMotion } from "@/components/landing/HeroCopyMotion";
 import { LANDING_FAQS } from "@/lib/content";
 import { faqJsonLd, pageMetadata, webApplicationJsonLd, websiteJsonLd } from "@/lib/seo";
 import { SITE_DEFAULT_DESCRIPTION, SITE_DEFAULT_TITLE } from "@/lib/site";
@@ -79,33 +81,39 @@ export default function HomePage() {
           <NightRailScene />
         </div>
         <div className="hero-stage__vignette" aria-hidden="true" />
-        <div className="shell hero-stage__shell">
-          <article className="notice">
-            <div className="notice__meta">
-              <span>FOG MODE / CONNECTION DESK</span>
-              <span>NOTICE 01</span>
-            </div>
-            <h1 id="hero-title" className="notice__title">
-              Will you make the <span className="notice__q">connection?</span>
-            </h1>
-            <p className="notice__sub">
-              Your first train is late. The change station is fogged in. Fog Mode reads the live run, the platform walk
-              and the connecting departure — then gives you one verdict and the trains you can still catch.
+        <HeroCopyMotion>
+          <div className="hero-copy">
+            <p className="hero-copy__meta">
+              <span className="hero-copy__lamp" aria-hidden="true" />
+              <span>Fog Mode / Connection desk</span>
+              <span className="hero-copy__meta-right">
+                Notice 01 <span aria-hidden="true">·</span> IST <HeroClock />
+              </span>
             </p>
-            <div className="notice__actions">
-              <Link className="notice__primary" href="#check">
-                <span>Check a connection</span>
-                <span className="notice__arrow" aria-hidden="true">
-                  ↓
-                </span>
+            <h1 id="hero-title" className="hero-title">
+              <span className="hero-title__line">
+                <span>Will you make the</span>
+              </span>
+              <span className="hero-title__line">
+                <span className="hero-title__accent">connection?</span>
+              </span>
+            </h1>
+            <span className="hero-rule" aria-hidden="true" />
+            <p className="hero-copy__sub">
+              Live running status, winter fog and the platform walk become one verdict — and the trains you can still
+              catch.
+            </p>
+            <div className="hero-copy__actions">
+              <Link className="hero-copy__primary" href="#check">
+                Check a connection <span aria-hidden="true">↓</span>
               </Link>
-              <Link className="notice__secondary u-grow" href="/how-it-works/">
+              <Link className="hero-copy__secondary u-grow" href="/how-it-works/">
                 How it decides <span aria-hidden="true">→</span>
               </Link>
             </div>
-            <p className="notice__foot">Free · No sign-in · Reads the live RailRadar feed</p>
-          </article>
-        </div>
+            <p className="hero-copy__foot">Free · No sign-in · Reads the live RailRadar feed</p>
+          </div>
+        </HeroCopyMotion>
         <nav className="hero-route" aria-label="Sections on this page">
           {HERO_ROUTE.map(([n, label, href]) => (
             <a key={href} href={href}>

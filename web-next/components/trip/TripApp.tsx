@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { AssessLegInput, AssessResponse, RiskState } from "@/lib/types";
-import { STATE_META } from "@/lib/format";
+import { STATE_META, formatCompactDuration, formatSlack, platformChipInfo } from "@/lib/format";
 import { ApiError, UnavailableError } from "@/lib/api/errors";
 import { assessTrip } from "@/lib/api/client";
+import { ConnectionStage3D } from "@/components/three/ConnectionStage3D";
+import type { StageInput } from "@/components/three/stageModel";
 import { RouteHero } from "./RouteHero";
 import { VerdictCard } from "./VerdictCard";
 import { ChangeCard, HistoryList, NextTrainsCard, SourcesPanel, WhyDetails } from "./TripPanels";
@@ -224,6 +226,66 @@ function errorCopy(info: AppErrorInfo | null, invalid: boolean) {
   }
 }
 
+/* ---------- stage input (3D diorama props) ---------- */
+
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function buildStageInput(data: AssessResponse): StageInput {
+  const { decision, trip } = data;
+  const slackSec = finiteOrNull(decision.slackSec);
+  const sigmaSec = finiteOrNull(decision.sigmaSec);
+  const walkSec = finiteOrNull(trip.walkSec);
+  const leg1Platform = trip.legs[0]?.platform != null ? String(trip.legs[0].platform) : null;
+  const leg2Platform = trip.legs[1]?.platform != null ? String(trip.legs[1].platform) : null;
+  const changePlatform = trip.changePlatform != null ? String(trip.changePlatform) : leg2Platform;
+  const slackText = slackSec == null ? null : `${slackSec < 0 ? "−" : "+"}${formatSlack(slackSec)}`;
+  const walkText = walkSec == null ? null : `~${formatCompactDuration(walkSec)} walk`;
+  const platformChip =
+    platformChipInfo(changePlatform, trip.changePlatformTentative)?.label ?? null;
+
+  return {
+    state: decision.state,
+    loading: false,
+    slackSec,
+    sigmaSec,
+    walkSec,
+    fog: finiteOrNull(decision.parts?.fog),
+    leg1TrainNo: trip.legs[0]?.trainNo ?? "",
+    leg2TrainNo: trip.legs[1]?.trainNo ?? "",
+    leg1Platform,
+    changePlatform,
+    changePlatformTentative: Boolean(trip.changePlatformTentative),
+    stationCode: trip.changeStation,
+    slackText,
+    walkText,
+    platformChip,
+    transitionKey: `${decision.state}:${data.assessedAt}`,
+  };
+}
+
+function loadingStageInput(parsed: ParsedTrip): StageInput {
+  return {
+    state: "UNKNOWN",
+    loading: true,
+    slackSec: null,
+    sigmaSec: null,
+    walkSec: null,
+    fog: null,
+    leg1TrainNo: parsed.l1,
+    leg2TrainNo: parsed.l2,
+    leg1Platform: null,
+    changePlatform: null,
+    changePlatformTentative: false,
+    stationCode: parsed.t1,
+    slackText: null,
+    walkText: null,
+    platformChip: null,
+    transitionKey: "loading",
+  };
+}
+
 /* ---------- component ---------- */
 
 export function TripApp() {
@@ -243,6 +305,10 @@ export function TripApp() {
   const copyTimerRef = useRef<number | null>(null);
 
   const parsedValid = parsed && parsed !== "invalid" ? parsed : null;
+  const stageInput = useMemo<StageInput | null>(
+    () => (data ? buildStageInput(data) : null),
+    [data]
+  );
 
   useEffect(() => {
     const shell = document.getElementById("trip-shell");
@@ -424,6 +490,7 @@ export function TripApp() {
           </Link>
           <span className="trip-top__loading">Live check</span>
         </header>
+        <ConnectionStage3D {...loadingStageInput(parsed)} />
         <section className="trip-card trip-loading" aria-busy="true" aria-live="polite">
           <p className="eyebrow">YOUR CONNECTION</p>
           <p className="trip-loading__route">
@@ -505,6 +572,7 @@ export function TripApp() {
         </p>
       )}
 
+      {stageInput && <ConnectionStage3D {...stageInput} />}
       <VerdictCard decision={data.decision} trip={data.trip} />
       <RouteHero trip={data.trip} />
       <ChangeCard trip={data.trip} decision={data.decision} />

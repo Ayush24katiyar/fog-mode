@@ -1,3 +1,7 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import type { AssessTrip, Decision, TripInfo } from "@/lib/types";
 import {
   STATE_META,
@@ -6,11 +10,52 @@ import {
   formatCompactDuration,
   formatSlack,
 } from "@/lib/format";
-import { SignalLamp3D } from "@/components/three/SignalLamp3D";
 import { StateGlyph } from "./StateGlyph";
 
 function wholePct(value: number): string {
   return `${Math.round(clamp01(value) * 100)}%`;
+}
+
+/**
+ * Counts a 0..1 probability from 0 (mount) or from the previous value (later
+ * updates) with easeOutCubic. Reduced motion jumps straight to the value.
+ */
+function useCountUp(value: number | null): number | null {
+  const [display, setDisplay] = useState<number | null>(() => (value == null ? null : 0));
+  const prevRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (value == null) {
+      prevRef.current = null;
+      setDisplay(null);
+      return;
+    }
+    const from = prevRef.current;
+    prevRef.current = value;
+    if (typeof window === "undefined") {
+      setDisplay(value);
+      return;
+    }
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || (from != null && from === value)) {
+      setDisplay(value);
+      return;
+    }
+    const start = from == null ? 0 : from;
+    const duration = from == null ? 900 : 700;
+    const t0 = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - t0) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplay(start + (value - start) * eased);
+      if (progress < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+
+  return display;
 }
 
 function tripInfoFrom(trip: AssessTrip): TripInfo {
@@ -32,7 +77,7 @@ function tripInfoFrom(trip: AssessTrip): TripInfo {
   };
 }
 
-/** Hero verdict card: 3D signal lamp, state word, serif headline, probability lead, gauge band, slack and counterfactual. */
+/** Hero verdict card: state word, serif headline, probability lead, gauge band, slack and counterfactual. */
 export function VerdictCard({ decision, trip }: { decision: Decision; trip: AssessTrip }) {
   const meta = STATE_META[decision.state] ?? STATE_META.UNKNOWN;
   const pMake = typeof decision.pMake === "number" && Number.isFinite(decision.pMake) ? clamp01(decision.pMake) : null;
@@ -40,6 +85,17 @@ export function VerdictCard({ decision, trip }: { decision: Decision; trip: Asse
     typeof decision.pLow === "number" && Number.isFinite(decision.pLow) ? clamp01(decision.pLow) : null;
   const pMakeText = pMake == null ? "—" : wholePct(pMake);
   const pLowText = pLowRaw == null ? "—" : wholePct(pLowRaw);
+  const counted = useCountUp(pMake);
+  const pMakeCountText = counted == null ? "—" : `${Math.round(clamp01(counted) * 100)}%`;
+
+  const prevStateRef = useRef(decision.state);
+  const [flashKey, setFlashKey] = useState(0);
+  useEffect(() => {
+    if (prevStateRef.current !== decision.state) {
+      prevStateRef.current = decision.state;
+      setFlashKey((key) => key + 1);
+    }
+  }, [decision.state]);
   const bandLow = pMake != null && pLowRaw != null ? Math.min(pLowRaw, pMake) : null;
   const bandLeft = bandLow == null ? 0 : bandLow * 100;
   const bandWidth = pMake != null && bandLow != null ? Math.max(0, (pMake - bandLow) * 100) : 0;
@@ -65,6 +121,8 @@ export function VerdictCard({ decision, trip }: { decision: Decision; trip: Asse
       aria-labelledby="trip-verdict-heading"
       data-state={decision.state}
     >
+      {flashKey > 0 && <span key={flashKey} className="trip-verdict__sweep" aria-hidden="true" />}
+
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {`State ${meta.word}: ${meta.headline}. Chance you make it ${pMakeText}; 90% worst case ${pLowText}.`}
       </p>
@@ -83,16 +141,12 @@ export function VerdictCard({ decision, trip }: { decision: Decision; trip: Asse
           </h2>
           <p className="trip-verdict__hint">{meta.hint}</p>
         </div>
-
-        <div className="trip-verdict__lamp">
-          <SignalLamp3D state={decision.state} />
-        </div>
       </div>
 
       <div className="trip-verdict__main">
         <div className="trip-prob">
           <p className="trip-prob__value" aria-hidden="true">
-            {pMakeText}
+            {pMakeCountText}
           </p>
           <p className="trip-prob__label">CHANCE YOU MAKE IT</p>
           <p className="trip-prob__low">
@@ -112,7 +166,10 @@ export function VerdictCard({ decision, trip }: { decision: Decision; trip: Asse
             <span className="trip-gauge__tick" style={{ left: "50%" }} />
             <span className="trip-gauge__tick" style={{ left: "60%" }} />
             {markerLeft != null && (
-              <span className="trip-gauge__marker" style={{ left: `${markerLeft}%` }} />
+              <span
+                className="trip-gauge__marker"
+                style={{ "--marker-left": `${markerLeft}%` } as CSSProperties}
+              />
             )}
           </div>
           <div className="trip-gauge__scale" aria-hidden="true">

@@ -176,6 +176,14 @@ const DUST_COUNT = 460;
 const TAU = Math.PI * 2;
 const SIGNAL_COLORS = ["#ff5a70", "#ffc95c", "#45e0a4"] as const; // red, amber, green
 const SIGNAL_PERIOD = 21;
+const TRAIN_CYCLE = 34;
+const DWELL_Z = -16;
+const STILL_TIME = 16; // reduced-motion frame: train at the platform, signal red
+const BEAM_BASE_OPACITY = 0.21;
+const smoothstep = (edge0: number, edge1: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+};
 
 /**
  * Full-bleed Three.js night railway for the landing hero: receding rails and
@@ -494,6 +502,22 @@ export function NightRailScene() {
         });
         const signalGlow = addGlowSprite(scene, SIGNAL_COLORS[2], 2.7, 3.2, signalY[2], -8.62, 0.85);
 
+        // Additive ground wash beside the signal so the aspect colour spills onto the ballast.
+        const signalWashMaterial = new THREE.MeshBasicMaterial({
+          map: glowTexture,
+          color: new THREE.Color(SIGNAL_COLORS[2]),
+          transparent: true,
+          opacity: 0.2,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          toneMapped: false,
+        });
+        const signalWash = new THREE.Mesh(shared.glowPlane, signalWashMaterial);
+        signalWash.rotation.x = -Math.PI / 2;
+        signalWash.position.set(4.6, 0.06, -9);
+        signalWash.scale.set(10, 10, 1);
+        scene.add(signalWash);
+
         /* ---------- trains ---------- */
 
         const windowMatNear = new THREE.MeshBasicMaterial({ color: 0xffd090, toneMapped: false });
@@ -572,8 +596,16 @@ export function NightRailScene() {
         headBulb.scale.setScalar(0.17);
         headBulb.position.set(0, 1.95, 7.05);
         nearTrain.add(headBulb);
-        addGlowSprite(nearTrain, "#ffe7c0", 5.8, 0, 1.95, 7.2, 0.96);
-        addGlowSprite(nearTrain, "#ffb45e", 13, 0, 1.9, 7.4, 0.34);
+        const headlightSprites: Array<{ material: Three.SpriteMaterial; base: number }> = [
+          {
+            material: addGlowSprite(nearTrain, "#ffe7c0", 5.8, 0, 1.95, 7.2, 0.96).material as Three.SpriteMaterial,
+            base: 0.96,
+          },
+          {
+            material: addGlowSprite(nearTrain, "#ffb45e", 13, 0, 1.9, 7.4, 0.34).material as Three.SpriteMaterial,
+            base: 0.34,
+          },
+        ];
 
         const beamLength = 26;
         const beamGeometry = new THREE.ConeGeometry(3.1, beamLength, 24, 1, true);
@@ -585,7 +617,7 @@ export function NightRailScene() {
           toneMapped: false,
           uniforms: {
             uColor: { value: new THREE.Color("#ffe2b4") },
-            uOpacity: { value: 0.21 },
+            uOpacity: { value: BEAM_BASE_OPACITY },
             uHalf: { value: beamLength / 2 },
           },
           vertexShader: BEAM_VERTEX,
@@ -679,33 +711,81 @@ export function NightRailScene() {
         let elapsed = 0;
         let ready = false;
         const lookTarget = new THREE.Vector3(baseTarget.x, baseTarget.y, baseTarget.z);
+        const signalGlowColor = new THREE.Color(SIGNAL_COLORS[2]);
+        const signalWashColor = new THREE.Color(SIGNAL_COLORS[2]);
+        let lastLitIndex = -1;
+        let lastRenderTime = -1;
 
         const renderFrame = (time: number) => {
-          for (const material of fogMaterials) material.uniforms.uTime.value = time;
+          for (let i = 0; i < fogMaterials.length; i += 1) {
+            const material = fogMaterials[i];
+            material.uniforms.uTime.value = time;
+            // The fog bank thickens and thins slowly; each layer breathes on its own phase.
+            const breath =
+              i === 0 ? 0.94 + 0.08 * Math.sin(time * 0.13 + 1.2) : 0.95 + 0.07 * Math.sin(time * 0.085 + 4.1);
+            material.uniforms.uOpacity.value = FOG_LAYERS[i].opacity * breath;
+          }
           dustMaterial.uniforms.uTime.value = time;
 
-          // Sodium lamps breathe very slightly.
+          // Sodium lamps breathe very slightly; lamp 2 also flickers once every 13s.
+          const flickerCycle = ((time % 13) + 13) % 13;
+          const flickerEnvelope = flickerCycle < 0.55 ? Math.sin((flickerCycle / 0.55) * Math.PI) : 0;
           lampGlowSprites.forEach((sprite, index) => {
             const material = sprite.material as Three.SpriteMaterial;
             const baseOpacity = index % 2 === 0 ? 0.9 : 0.96;
-            material.opacity = baseOpacity * (0.88 + 0.12 * Math.sin(time * 1.9 + index * 1.31));
+            let opacity = baseOpacity * (0.88 + 0.12 * Math.sin(time * 1.9 + index * 1.31));
+            if (index === 4 || index === 5) {
+              opacity *= 1 - 0.35 * (0.5 + 0.5 * Math.sin(time * 55)) * flickerEnvelope;
+            }
+            material.opacity = opacity;
           });
 
-          // Signal cycles slowly green -> amber -> red with a gentle pulse.
+          // Signal cycles slowly green -> amber -> red; colour and glow ease to each aspect.
           const phase = ((time % SIGNAL_PERIOD) + SIGNAL_PERIOD) % SIGNAL_PERIOD;
           const litIndex = phase < 11 ? 2 : phase < 15 ? 1 : 0;
-          signalMats.forEach((material, index) => {
-            material.color.copy(index === litIndex ? signalBase[index] : signalDim[index]);
-          });
+          if (litIndex !== lastLitIndex) {
+            lastLitIndex = litIndex;
+            canvas.closest(".hero-stage")?.setAttribute("data-signal", ["red", "amber", "green"][litIndex]);
+          }
+          const dt = reducedMotion || lastRenderTime < 0 ? 1 : Math.min(0.1, Math.max(0, time - lastRenderTime));
+          lastRenderTime = time;
+          const signalBlend = reducedMotion ? 1 : 1 - Math.exp(-dt * 12);
+          for (let i = 0; i < signalMats.length; i += 1) {
+            signalMats[i].color.lerp(i === litIndex ? signalBase[i] : signalDim[i], signalBlend);
+          }
           const pulse = 0.72 + 0.28 * Math.sin(time * 1.7);
-          signalGlow.position.y = signalY[litIndex];
+          signalGlow.position.y += (signalY[litIndex] - signalGlow.position.y) * signalBlend;
           signalGlow.scale.setScalar(2.3 + 0.5 * pulse);
           const signalMat = signalGlow.material as Three.SpriteMaterial;
-          signalMat.color.copy(signalGlowColors[litIndex]);
-          signalMat.opacity = 0.5 + 0.45 * pulse;
+          signalGlowColor.lerp(signalGlowColors[litIndex], signalBlend);
+          signalMat.color.copy(signalGlowColor);
+          signalMat.opacity += (0.5 + 0.45 * pulse - signalMat.opacity) * signalBlend;
+          signalWashColor.lerp(signalGlowColors[litIndex], signalBlend);
+          signalWashMaterial.color.copy(signalWashColor);
 
-          // First train arrives asymptotically: clearly moving, never snaps back.
-          nearTrain.position.z = -13.5 - 18.5 * Math.exp(-time * 0.018);
+          // One train per 34s loop: approach, dwell at the platform, depart past the
+          // camera, then sit off-stage until the next loop starts.
+          const cycle = ((time % TRAIN_CYCLE) + TRAIN_CYCLE) % TRAIN_CYCLE;
+          let trainZ = DWELL_Z;
+          let trainVisible = true;
+          if (cycle < 12) {
+            const u = cycle / 12;
+            trainZ = DWELL_Z - 70 * Math.pow(1 - u, 3);
+          } else if (cycle < 21) {
+            trainZ = DWELL_Z + Math.sin(time * 1.4) * 0.04;
+          } else if (cycle < 27) {
+            const u = (cycle - 21) / 6;
+            trainZ = DWELL_Z + 58 * Math.pow(u, 2.4);
+          } else {
+            trainVisible = false;
+          }
+          nearTrain.visible = trainVisible;
+          nearTrain.position.z = trainZ;
+          // Headlight glare fades out as the train closes on the camera.
+          const headlightFade = trainVisible ? 1 - smoothstep(-2, 6, trainZ) : 0;
+          for (const item of headlightSprites) item.material.opacity = item.base * headlightFade;
+          beamMaterial.uniforms.uOpacity.value = BEAM_BASE_OPACITY * headlightFade;
+          beam.visible = trainVisible && headlightFade > 0.01;
 
           if (!reducedMotion) {
             view.scroll += (view.targetScroll - view.scroll) * 0.055;
@@ -719,9 +799,9 @@ export function NightRailScene() {
           const idleY = reducedMotion ? 0 : Math.cos(time * 0.09) * 0.07;
           const idleZ = reducedMotion ? 0 : Math.sin(time * 0.11) * 0.36;
           const portraitOffset = view.portrait ? 3.2 : 0;
-          // On wide screens the paper notice occupies the left 40%, so frame the
+          // On wide screens the announcement takes the left side, so frame the
           // railway right of centre; portrait keeps the scene centred under it.
-          const composeShift = view.portrait ? 0 : -0.8;
+          const composeShift = view.portrait ? 0 : -1.7;
 
           const camX = baseCam.x + composeShift + idleX + parallaxX * 1.05;
 
@@ -761,13 +841,13 @@ export function NightRailScene() {
           renderer.setSize(width, height, false);
           camera.aspect = width / height;
           const wasPortrait = view.portrait;
-          view.portrait = camera.aspect < 0.86;
+          view.portrait = window.matchMedia("(max-width: 900px)").matches || camera.aspect < 0.86;
           if (wasPortrait !== view.portrait) {
             camera.fov = view.portrait ? 56 : 50;
           }
           camera.updateProjectionMatrix();
           dustMaterial.uniforms.uPixelRatio.value = dpr;
-          renderFrame(reducedMotion ? 0 : elapsed);
+          renderFrame(reducedMotion ? STILL_TIME : elapsed);
         };
 
         let resizeRaf = 0;
@@ -807,7 +887,7 @@ export function NightRailScene() {
 
         const start = () => {
           if (reducedMotion) {
-            renderFrame(0);
+            renderFrame(STILL_TIME);
             return;
           }
           if (!raf && canRun()) {

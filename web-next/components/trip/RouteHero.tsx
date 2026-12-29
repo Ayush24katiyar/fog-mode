@@ -130,16 +130,21 @@ export function RouteHero({ trip }: { trip: AssessTrip }) {
 
           <circle cx="48" cy="60" r="7" className="trip-rail__node" />
           <circle cx="320" cy="60" r="24" fill="url(#trip-change-glow)" className="trip-rail__halo" />
+          <circle cx="320" cy="60" r="9" className="trip-rail__ping" />
           <circle cx="320" cy="60" r="9" className="trip-rail__node trip-rail__node--change" />
           <circle cx="592" cy="60" r="7" className="trip-rail__node" />
 
-          <g className="trip-rail__train trip-rail__train--a">
-            <rect x="148" y="48" width="34" height="16" rx="5" />
-            <rect x="157" y="52" width="9" height="8" rx="2" className="trip-rail__train-window" />
+          <g className="trip-rail__train-enter trip-rail__train-enter--a">
+            <g className="trip-rail__train trip-rail__train--a">
+              <rect x="148" y="48" width="34" height="16" rx="5" />
+              <rect x="157" y="52" width="9" height="8" rx="2" className="trip-rail__train-window" />
+            </g>
           </g>
-          <g className="trip-rail__train trip-rail__train--b">
-            <rect x="458" y="48" width="34" height="16" rx="5" />
-            <rect x="467" y="52" width="9" height="8" rx="2" className="trip-rail__train-window" />
+          <g className="trip-rail__train-enter trip-rail__train-enter--b">
+            <g className="trip-rail__train trip-rail__train--b">
+              <rect x="458" y="48" width="34" height="16" rx="5" />
+              <rect x="467" y="52" width="9" height="8" rx="2" className="trip-rail__train-window" />
+            </g>
           </g>
 
           <text x="48" y="36" textAnchor="start" className="trip-rail__code">
