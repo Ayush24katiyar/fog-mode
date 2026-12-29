@@ -1,24 +1,27 @@
-"""Live RailRadar client (best-effort; isolated so failures never affect replay/demo).
+"""Live RailRadar client (free API, best-effort).
 
-Endpoint shape is best-effort, taken from ``docs/DATA.md`` section 2 and the
-public RailRadar docs (railradar.in/docs, accessed 2026-12-20):
+Endpoint shape follows the public RailRadar docs (railradar.in/docs):
 
 - base URL ``https://api.railradar.in`` (env ``RAILRADAR_BASE_URL``), paths ``/v1/...``
 - envelope ``{success, data, meta{traceId, timestamp, executionTime, source}}``
 - auth: ``Authorization: Bearer <RAILRADAR_KEY>`` (the vendor also accepts
   ``X-Api-Key``; override with ``RAILRADAR_AUTH_HEADER`` / ``RAILRADAR_AUTH_SCHEME``)
-- ``GET /v1/trains/{number}/live`` -> ``data{lastUpdatedAt, delayMinutes, isLive,
-  startDate, route[]{stationCode, scheduledArrival, scheduledDeparture,
-  actualArrival, actualDeparture, delayArrival, delayDeparture, platform,
-  provenance, status}, exceptions[]}``
+- ``GET /v1/trains/{number}/live?date=YYYY-MM-DD`` -> ``data{lastUpdatedAt,
+  delayMinutes, isLive, startDate, route[]{stationCode, scheduledArrival,
+  scheduledDeparture, actualArrival, actualDeparture, delayArrival,
+  delayDeparture, platform, provenance, status}, exceptions[]}``
+- ``GET /v1/trains/{number}?haltsOnly=true`` -> ``data{train, route[]}``
 - ``GET /v1/stations/{code}/live`` -> ``data{trains[]{train, stop, live}}``
-- ``GET /v1/trains/between/{from}/{to}`` -> ``data{trains[]{train, from, to}}``
+- ``GET /v1/trains/between/{from}/{to}?date=YYYY-MM-DD`` -> ``data{trains[]}``
 
 The key is never logged or echoed. Every failure (missing key, timeout, HTTP
-error, malformed payload, daily budget exhausted) raises ``AdapterUnavailable``;
-callers degrade gracefully. A tiny in-process TTL cache (``RAILRADAR_CACHE_TTL_SEC``,
-default 240 s) and a daily call budget (``RAILRADAR_DAILY_BUDGET``, default 80)
-keep the free tier (500/month, 30/min) safe.
+error, malformed payload, monthly budget exhausted, per-minute rate cap) raises
+``AdapterUnavailable``; callers degrade gracefully or map it to an API error. A
+tiny in-process TTL cache (``RAILRADAR_CACHE_TTL_SEC``, default 240 s, with
+longer per-call overrides for schedules and between queries), a monthly call
+budget (``RAILRADAR_MONTHLY_BUDGET``, default 450) and a per-minute cap
+(``RAILRADAR_PER_MINUTE_BUDGET``, default 25) keep the free tier
+(500/month, 30/min) safe.
 """
 
 from __future__ import annotations
@@ -40,7 +43,8 @@ from app.engine import FeedObservation
 DEFAULT_BASE_URL = "https://api.railradar.in"
 DEFAULT_TIMEOUT_SEC = 4.0
 DEFAULT_CACHE_TTL_SEC = 240.0
-FEED_TTL_SEC = 2 * 86400  # 48 h; FEED items are cache rows (PLAN I11)
+DEFAULT_SCHEDULE_TTL_SEC = 86400.0
+BETWEEN_TTL_SEC = 4 * 3600.0
 _IST_OFFSET = timedelta(hours=5, minutes=30)
 
 
@@ -125,6 +129,28 @@ def _int_like(value: float | None) -> int | float | None:
     if value is None:
         return None
     return int(value) if float(value).is_integer() else value
+
+
+def _int_day(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 1
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 1
+    return max(number, 1)
+
+
+def _bool_flag(value: Any, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "off", "")
+    return default
 
 
 def _envelope_data(payload: Any) -> Any:
@@ -232,6 +258,51 @@ def parse_train_live(
     )
 
 
+def parse_train_schedule(
+    payload: Mapping[str, Any],
+    *,
+    train_no: str | None = None,
+) -> dict[str, Any]:
+    """Map ``/v1/trains/{number}?haltsOnly=true`` to a compact schedule."""
+    data = _envelope_data(payload)
+    if not isinstance(data, Mapping):
+        raise AdapterUnavailable("malformed_json", "RailRadar schedule data is not an object")
+    train = data.get("train") if isinstance(data.get("train"), Mapping) else {}
+    route_raw = data.get("route") if isinstance(data.get("route"), list) else []
+    number = train.get("number") or train.get("trainNo") or train.get("trainNumber") or train_no
+    if number is None:
+        raise AdapterUnavailable("malformed_json", "RailRadar schedule has no train number")
+    stops: list[dict[str, Any]] = []
+    for item in route_raw:
+        if not isinstance(item, Mapping):
+            continue
+        station = item.get("station") if isinstance(item.get("station"), Mapping) else {}
+        code = station.get("code") or item.get("stationCode")
+        if code is None:
+            continue
+        platform, tentative = _parse_platform(item.get("platform"))
+        stops.append(
+            {
+                "sequence": item.get("sequence"),
+                "stationCode": str(code).strip().upper(),
+                "stationName": station.get("name") or item.get("stationName"),
+                "arrival": item.get("arrival"),
+                "arrivalDay": _int_day(item.get("arrivalDay")),
+                "departure": item.get("departure"),
+                "departureDay": _int_day(item.get("departureDay")),
+                "platform": platform,
+                "platformTentative": tentative,
+                "isHalt": _bool_flag(item.get("isHalt"), default=True),
+                "distance": item.get("distance"),
+            }
+        )
+    return {
+        "trainNo": str(number),
+        "name": train.get("name"),
+        "route": stops,
+    }
+
+
 def parse_station_live(payload: Mapping[str, Any], code: str) -> dict[str, Any]:
     """Map a ``/v1/stations/{code}/live`` envelope to a compact station board."""
     data = _envelope_data(payload)
@@ -298,12 +369,14 @@ def parse_trains_between(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
         number = train.get("number") or train.get("trainNo") or train.get("trainNumber")
         if number is None:
             continue
+        day_raw = from_info.get("day")
         out.append(
             {
                 "trainNo": str(number),
                 "name": train.get("name"),
                 "type": train.get("type"),
                 "fromDeparture": from_info.get("departure"),
+                "fromDay": _int_day(day_raw) if day_raw is not None else None,
                 "toArrival": to_info.get("arrival"),
                 "runDays": train.get("runDays"),
                 "runningDaysBitmap": train.get("runningDaysBitmap"),
@@ -313,15 +386,17 @@ def parse_trains_between(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 class RailRadarClient:
-    """Small synchronous RailRadar client with TTL cache and daily call budget."""
+    """Small synchronous RailRadar client with TTL cache, monthly budget and rate cap."""
 
     def __init__(
         self,
         *,
         key: str | None = None,
         base_url: str | None = None,
-        daily_budget: int | None = None,
+        monthly_budget: int | None = None,
+        per_minute_budget: int | None = None,
         cache_ttl_sec: float | None = None,
+        schedule_ttl_sec: float | None = None,
         timeout_sec: float | None = None,
         transport: httpx.BaseTransport | None = None,
         now_fn: Any = None,
@@ -329,16 +404,22 @@ class RailRadarClient:
         self.key = (key if key is not None else os.environ.get("RAILRADAR_KEY", "")).strip()
         env_base = os.environ.get("RAILRADAR_BASE_URL", "").strip()
         self.base_url = (base_url or env_base or DEFAULT_BASE_URL).rstrip("/")
-        self.daily_budget = (
-            int(daily_budget) if daily_budget is not None else config.railradar_daily_budget()
+        self.monthly_budget = (
+            int(monthly_budget)
+            if monthly_budget is not None
+            else config.railradar_monthly_budget()
+        )
+        self.per_minute_budget = (
+            int(per_minute_budget)
+            if per_minute_budget is not None
+            else config.railradar_per_minute_budget()
         )
         if cache_ttl_sec is None:
-            raw_ttl = os.environ.get("RAILRADAR_CACHE_TTL_SEC", "").strip()
-            try:
-                cache_ttl_sec = float(raw_ttl) if raw_ttl else DEFAULT_CACHE_TTL_SEC
-            except ValueError:
-                cache_ttl_sec = DEFAULT_CACHE_TTL_SEC
+            cache_ttl_sec = config.railradar_cache_ttl_sec()
         self.cache_ttl_sec = float(cache_ttl_sec)
+        if schedule_ttl_sec is None:
+            schedule_ttl_sec = config.railradar_schedule_ttl_sec()
+        self.schedule_ttl_sec = float(schedule_ttl_sec)
         if timeout_sec is None:
             raw_timeout = os.environ.get("RAILRADAR_TIMEOUT_SEC", "").strip()
             try:
@@ -349,21 +430,25 @@ class RailRadarClient:
         self._transport = transport
         self._client: httpx.Client | None = None
         self._cache: dict[str, tuple[float, Any]] = {}
-        self._budget_day: str | None = None
+        self._budget_month: str | None = None
         self._budget_count = 0
+        self._rate_minute: int | None = None
+        self._rate_count = 0
         self._now_fn = now_fn or time.time
         self.http_requests = 0
 
     def _now(self) -> float:
         return float(self._now_fn())
 
-    def _today_ist(self) -> str:
+    def _current_month_ist(self) -> str:
         stamp = datetime.fromtimestamp(self._now(), tz=UTC) + _IST_OFFSET
-        return stamp.strftime("%Y-%m-%d")
+        return stamp.strftime("%Y-%m")
 
     def _http(self) -> httpx.Client:
         if self._client is None:
-            self._client = httpx.Client(timeout=httpx.Timeout(self.timeout_sec), transport=self._transport)
+            self._client = httpx.Client(
+                timeout=httpx.Timeout(self.timeout_sec), transport=self._transport
+            )
         return self._client
 
     def close(self) -> None:
@@ -371,19 +456,36 @@ class RailRadarClient:
             self._client.close()
             self._client = None
 
+    def monthly_used(self) -> int:
+        """Calls consumed in the current IST month."""
+        if self._budget_month != self._current_month_ist():
+            return 0
+        return int(self._budget_count)
+
     def _consume_budget(self) -> None:
         if not self.key:
             raise AdapterUnavailable("no_key", "RAILRADAR_KEY is not configured")
-        today = self._today_ist()
-        if self._budget_day != today:
-            self._budget_day = today
+        now = self._now()
+        month = self._current_month_ist()
+        if self._budget_month != month:
+            self._budget_month = month
             self._budget_count = 0
-        if self._budget_count >= self.daily_budget:
+        minute = int(now // 60)
+        if self._rate_minute != minute:
+            self._rate_minute = minute
+            self._rate_count = 0
+        if self._budget_count >= self.monthly_budget:
             raise AdapterUnavailable(
-                "daily_budget_exhausted",
-                f"RailRadar daily budget of {self.daily_budget} calls is used up",
+                "monthly_budget_exhausted",
+                f"RailRadar monthly budget of {self.monthly_budget} calls is used up",
+            )
+        if self._rate_count >= self.per_minute_budget:
+            raise AdapterUnavailable(
+                "rate_limit",
+                f"RailRadar per-minute cap of {self.per_minute_budget} calls is hit",
             )
         self._budget_count += 1
+        self._rate_count += 1
 
     def _auth_headers(self) -> dict[str, str]:
         header_name = os.environ.get("RAILRADAR_AUTH_HEADER", "").strip() or "Authorization"
@@ -392,7 +494,13 @@ class RailRadarClient:
         value = f"{scheme} {self.key}".strip() if scheme else self.key
         return {header_name: value, "Accept": "application/json"}
 
-    def _get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
+    def _get(
+        self,
+        path: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        ttl_sec: float | None = None,
+    ) -> Any:
         clean_params = {key: value for key, value in (params or {}).items() if value is not None}
         cache_key = path + ("?" + urlencode(sorted(clean_params.items())) if clean_params else "")
         now = self._now()
@@ -416,16 +524,28 @@ class RailRadarClient:
             raise AdapterUnavailable("http_error", type(exc).__name__) from exc
         self.http_requests += 1
         if response.status_code >= 400:
-            raise AdapterUnavailable(
-                f"http_{response.status_code}", "RailRadar returned an error status"
-            )
+            detail = "RailRadar returned an error status"
+            try:
+                error_payload = response.json()
+            except ValueError:
+                error_payload = None
+            if isinstance(error_payload, Mapping):
+                error = error_payload.get("error")
+                if isinstance(error, Mapping):
+                    code = error.get("code") or error.get("message")
+                    if code:
+                        detail = str(code)[:120]
+                elif isinstance(error, str) and error:
+                    detail = error[:120]
+            raise AdapterUnavailable(f"http_{response.status_code}", detail)
         try:
             payload = response.json()
         except ValueError as exc:
             raise AdapterUnavailable("malformed_json", "RailRadar returned non-JSON") from exc
         _envelope_data(payload)
-        if self.cache_ttl_sec > 0:
-            self._cache[cache_key] = (now + self.cache_ttl_sec, payload)
+        ttl = self.cache_ttl_sec if ttl_sec is None else float(ttl_sec)
+        if ttl > 0:
+            self._cache[cache_key] = (now + ttl, payload)
         return payload
 
     def fetch_train_live(
@@ -441,8 +561,14 @@ class RailRadarClient:
         observation = parse_train_live(
             payload, train_no=str(train_no), station=station, start_date=date
         )
-        observation.ttl = int(self._now()) + FEED_TTL_SEC
+        observation.ttl = int(self._now()) + 2 * 86400
         return observation
+
+    def fetch_train_schedule(self, train_no: str) -> dict[str, Any]:
+        """Full halt schedule for one train (cached ~24 h by default)."""
+        path = f"/v1/trains/{quote(str(train_no).strip(), safe='')}"
+        payload = self._get(path, {"haltsOnly": "true"}, ttl_sec=self.schedule_ttl_sec)
+        return parse_train_schedule(payload, train_no=str(train_no))
 
     def fetch_station_live(self, code: str, hours: int = 4) -> dict[str, Any]:
         """Station board (arrivals/departures with platform hints)."""
@@ -450,13 +576,18 @@ class RailRadarClient:
         payload = self._get(path, {"hours": hours})
         return parse_station_live(payload, str(code))
 
-    def fetch_trains_between(self, from_code: str, to_code: str) -> list[dict[str, Any]]:
+    def fetch_trains_between(
+        self,
+        from_code: str,
+        to_code: str,
+        date: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Direct trains between two stations (for next-service candidates)."""
         path = (
             f"/v1/trains/between/{quote(str(from_code).strip(), safe='')}"
             f"/{quote(str(to_code).strip(), safe='')}"
         )
-        payload = self._get(path)
+        payload = self._get(path, {"date": date} if date else None, ttl_sec=BETWEEN_TTL_SEC)
         return parse_trains_between(payload)
 
 
@@ -470,11 +601,17 @@ def get_client() -> RailRadarClient:
     signature = (
         config.railradar_key(),
         os.environ.get("RAILRADAR_BASE_URL", "").strip(),
-        str(config.railradar_daily_budget()),
-        os.environ.get("RAILRADAR_CACHE_TTL_SEC", "").strip(),
+        str(config.railradar_monthly_budget()),
+        str(config.railradar_per_minute_budget()),
+        str(config.railradar_cache_ttl_sec()),
+        str(config.railradar_schedule_ttl_sec()),
         os.environ.get("RAILRADAR_TIMEOUT_SEC", "").strip(),
+        os.environ.get("RAILRADAR_AUTH_HEADER", "").strip(),
+        os.environ.get("RAILRADAR_AUTH_SCHEME", ""),
     )
     if _default_client is None or _default_signature != signature:
+        if _default_client is not None:
+            _default_client.close()
         _default_client = RailRadarClient()
         _default_signature = signature
     return _default_client
@@ -489,6 +626,12 @@ def reset_client() -> None:
     _default_signature = None
 
 
+def monthly_usage() -> tuple[int, int]:
+    """``(used, monthlyBudget)`` for the process-wide client."""
+    client = get_client()
+    return client.monthly_used(), client.monthly_budget
+
+
 def fetch_train_live(
     train_no: str,
     *,
@@ -498,23 +641,37 @@ def fetch_train_live(
     return get_client().fetch_train_live(train_no, station=station, date=date)
 
 
+def fetch_train_schedule(train_no: str) -> dict[str, Any]:
+    return get_client().fetch_train_schedule(train_no)
+
+
 def fetch_station_live(code: str, hours: int = 4) -> dict[str, Any]:
     return get_client().fetch_station_live(code, hours=hours)
 
 
-def fetch_trains_between(from_code: str, to_code: str) -> list[dict[str, Any]]:
-    return get_client().fetch_trains_between(from_code, to_code)
+def fetch_trains_between(
+    from_code: str,
+    to_code: str,
+    date: str | None = None,
+) -> list[dict[str, Any]]:
+    return get_client().fetch_trains_between(from_code, to_code, date=date)
 
 
 __all__ = [
+    "BETWEEN_TTL_SEC",
     "DEFAULT_BASE_URL",
+    "DEFAULT_CACHE_TTL_SEC",
+    "DEFAULT_SCHEDULE_TTL_SEC",
     "RailRadarClient",
     "fetch_station_live",
     "fetch_train_live",
+    "fetch_train_schedule",
     "fetch_trains_between",
     "get_client",
+    "monthly_usage",
     "parse_station_live",
     "parse_train_live",
+    "parse_train_schedule",
     "parse_trains_between",
     "reset_client",
 ]

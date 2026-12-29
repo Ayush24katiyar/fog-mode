@@ -4,51 +4,41 @@
 
 .DESCRIPTION
   1. Resolves the repo root (parent of this script's folder) and checks that
-     pyproject.toml, uv.lock, the Lambda entry modules under app\ and
-     fixtures\ exist.
+     pyproject.toml, uv.lock, app\ and fixtures\ exist, and that the Lambda
+     entry module app\api\lambda_handler.py exists.
   2. Recreates dist-lambda\ from scratch.
   3. Exports the locked runtime dependencies (no dev group, no project itself).
   4. Installs them as Linux arm64 / CPython 3.12 wheels (Lambda architecture)
      into dist-lambda\ with --only-binary :all: so nothing host-compiled can
      sneak in.
   5. Copies app\ into dist-lambda\app and fixtures\ into dist-lambda\fixtures,
-     removes the temporary requirements file and prints the total unzipped
-     bundle size.
+     removes the temporary requirements file and strips host bytecode.
+  6. Verifies the handler module and required fixtures are present and prints
+     the total unzipped bundle size.
 
   Layout produced (the zip SAM packages is this folder's contents at its root):
 
     dist-lambda\app\__init__.py
     dist-lambda\app\api\lambda_handler.py   -> handler  app.api.lambda_handler.handler
-    dist-lambda\app\worker\evaluate.py      -> handler  app.worker.evaluate.handler
-    dist-lambda\app\worker\alert.py         -> handler  app.worker.alert.handler
     dist-lambda\fixtures\                   (JSON fixtures read by app/fixtures.py at /var/task/fixtures)
     dist-lambda\<third-party packages>\     (zipped at the bundle root)
 
   Commands used (verified against uv 0.12.0 on Windows):
 
-    uv export --frozen --no-dev --no-emit-project --no-hashes `
-      --prune boto3 --prune botocore -o dist-lambda\requirements.txt
+    uv export --frozen --no-dev --no-emit-project --no-hashes -o dist-lambda\requirements.txt
 
     uv pip install --target dist-lambda `
       --python-platform aarch64-unknown-linux-gnu --python-version 3.12 `
       --only-binary :all: -r dist-lambda\requirements.txt
 
   Notes on the flags:
-  - This uv (0.12.0) has no `--no-install-package` on `uv pip install`, and
-    `uv pip install --target` stays inside the target directory. Instead of
-    filtering requirements.txt in PowerShell, `uv export --prune boto3
-    --prune botocore` drops boto3/botocore and their exclusive transitive
-    dependencies from the export, so the Lambda python3.12 runtime's provided
-    boto3 is used and the bundle stays well under the Lambda size limits.
-    (If a future uv changes `--prune`, `--no-emit-package boto3
-    --no-emit-package botocore` also works but leaves small orphan deps.)
   - `aarch64-unknown-linux-gnu` is the Lambda arm64 (manylinux aarch64) target.
     `--only-binary :all:` allows wheels only (no source builds on the host),
     and `--python-version 3.12` matches the `python3.12` runtime in
     infra\template.yaml. If a dependency ships no manylinux aarch64 wheel for
     3.12, the install fails loudly instead of producing a broken bundle.
   - `--frozen` means uv.lock is authoritative: run `uv lock` after editing
-    pyproject.toml and commit uv.lock.
+    pyproject.toml.
 
   Nothing here runs at import/build time; run it from anywhere (paths resolve
   from the repo root = parent of this script's folder):
@@ -103,13 +93,11 @@ if ($missing.Count -gt 0) {
   Stop-Build ("Missing {0} under {1} (run from the repo root: .\scripts\build-lambda.ps1)" -f ($missing -join " and "), $repoRoot)
 }
 if (-not (Test-Path (Join-Path $repoRoot "uv.lock") -PathType Leaf)) {
-  Stop-Build "uv.lock not found under $repoRoot. Run 'uv lock' from the repo root (and commit uv.lock), then re-run .\scripts\build-lambda.ps1"
+  Stop-Build "uv.lock not found under $repoRoot. Run 'uv lock' from the repo root, then re-run .\scripts\build-lambda.ps1"
 }
 
 $entryFiles = @(
-  "app\api\lambda_handler.py",
-  "app\worker\evaluate.py",
-  "app\worker\alert.py"
+  "app\api\lambda_handler.py"
 )
 $missingEntries = @($entryFiles | Where-Object { -not (Test-Path (Join-Path $repoRoot $_) -PathType Leaf) })
 if ($missingEntries.Count -gt 0) {
@@ -124,11 +112,10 @@ try {
   }
   New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
-  # 3. Export locked runtime dependencies. boto3/botocore are pruned because
-  #    the python3.12 Lambda runtime already provides them.
+  # 3. Export locked runtime dependencies (no dev group, no project itself).
   $requirementsFile = Join-Path $outDir "requirements.txt"
-  Write-Step "Exporting runtime requirements from uv.lock (no dev group, no project, boto3/botocore pruned)"
-  & $uv export --frozen --no-dev --no-emit-project --no-hashes --prune boto3 --prune botocore -o $requirementsFile
+  Write-Step "Exporting runtime requirements from uv.lock (no dev group, no project)"
+  & $uv export --frozen --no-dev --no-emit-project --no-hashes -o $requirementsFile
   if ($LASTEXITCODE -ne 0) {
     Stop-Build "uv export failed with exit code $LASTEXITCODE (does uv.lock match pyproject.toml? run 'uv lock' and retry)."
   }
@@ -175,13 +162,7 @@ try {
   $fixtureFiles = @(
     "fixtures\fog-prior.json",
     "fixtures\platform-change.json",
-    "fixtures\timetable.json",
-    "fixtures\winter-delay-prior.json",
-    "fixtures\scenarios\fog-morning-ndls.json",
-    "fixtures\scenarios\tight-change-howrah.json",
-    "fixtures\scenarios\last-train-home.json",
-    "fixtures\scenarios\stale-feed.json",
-    "fixtures\scenarios\both-legs-late.json"
+    "fixtures\winter-delay-prior.json"
   )
   foreach ($rel in $fixtureFiles) {
     if (-not (Test-Path (Join-Path $outDir $rel) -PathType Leaf)) {
@@ -201,7 +182,7 @@ try {
   $totalMb = [Math]::Round($totalBytes / 1MB, 1)
 
   Write-Host ("[build-lambda] Built {0} ({1} files, {2} MB unzipped)" -f $outDir, $files.Count, $totalMb) -ForegroundColor Green
-  Write-Host "    handlers: app.api.lambda_handler.handler | app.worker.evaluate.handler | app.worker.alert.handler"
+  Write-Host "    handler: app.api.lambda_handler.handler"
   if ($totalMb -gt 250) {
     Write-Host "    WARNING: bundle exceeds Lambda's 250 MB unzipped limit. Check for accidental large dependencies." -ForegroundColor Yellow
   }

@@ -11,7 +11,7 @@ Why Pydantic v2:
 - Optional ``platform`` / ``platformTentative`` fields are dropped from the
   serialised output when unknown (never cached, never invented); ``Reason``
   drops ``severity`` when it is not set.
-- Input models accept both camelCase aliases (JSON / DynamoDB) and snake_case
+- Input models accept both camelCase aliases (JSON) and snake_case
   Python field names. Extra keys are ignored so fixture rows (which carry
   provenance metadata) can be validated directly.
 - No ``confidence`` field exists anywhere in the model tree.
@@ -128,12 +128,11 @@ class TripLeg(InputModel):
 
 
 class FeedObservation(InputModel):
-    """A raw live-feed observation for one leg (replay / RailRadar adapter output).
+    """A raw live-feed observation for one leg (RailRadar adapter output).
 
-    Shape mirrors a DynamoDB ``FEED#<trainNo>#<startDate>`` item:
-    ``{source, observedAt, delayMin, platform, tentative, type, flags, ttl}``
-    plus optional explicit expected times. ``delayMin = 0`` is evidence;
-    ``None`` is unknown.
+    Shape mirrors ``{source, observedAt, delayMin, platform, tentative, type,
+    flags, ttl}`` plus optional explicit expected times. ``delayMin = 0`` is
+    evidence; ``None`` is unknown.
     """
 
     train_no: str | None = None
@@ -350,7 +349,7 @@ class ExplainContext(InputModel):
 
 
 class EvaluateMemory(InputModel):
-    """Persisted per-trip memory (DynamoDB ``TRIP#<id>/MEM`` in later slices).
+    """Per-trip memory carried between evaluations.
 
     Aliased as ``Memory`` for parity with the TypeScript engine.
     """
@@ -369,7 +368,7 @@ class EvaluateMemory(InputModel):
 
 
 # ---------------------------------------------------------------------------
-# Scenario fixture shapes (fixtures/scenarios/*.json)
+# Legacy scenario shapes (kept for API compatibility; unused by live routes)
 # ---------------------------------------------------------------------------
 
 

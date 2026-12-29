@@ -1,11 +1,12 @@
 import math
 import re
 
-from conftest import T0, load_scenario_files, make_snapshot, observed_leg2_platform, run_scenario
+from conftest import T0, make_snapshot, observed_leg2_platform
 
 from app.engine import (
     BOARDING_BUFFER_SEC,
     ExplainRecord,
+    FogObservation,
     allowed_number_tokens,
     build_explain,
     check_explain_numbers,
@@ -13,52 +14,99 @@ from app.engine import (
     evaluate,
     extract_numbers,
     format_ist_clock,
+    parse_ist_iso,
     reach_by_time,
     round_half_up,
 )
-
-SCENARIOS = load_scenario_files()
 
 
 def _pct(p: float) -> str:
     return str(int(round_half_up(clamp01(p) * 100)))
 
 
-def test_every_number_in_every_scenario_sentence_is_an_engine_output():
+def _synthetic_snapshots():
+    """A small inline matrix covering fresh, fog, stale, missed and unknown paths."""
+    snapshots = []
+    for delay in (0, 5, 10, 20, 30, 60, 120):
+        for dep_offset in (600, 1200, 1800, 2700):
+            snapshots.append(
+                make_snapshot(
+                    now=T0,
+                    sched_arr=T0 - 300,
+                    delay_min=delay,
+                    sched_dep=T0 + dep_offset,
+                    observed_age_sec=20,
+                    next_services=[{"trainNo": "20001", "schedDep": T0 + 5400}],
+                )
+            )
+    snapshots.append(
+        make_snapshot(
+            now=T0,
+            fog=FogObservation(
+                airport="VIDP",
+                visibility_m=350.0,
+                temp_c=6.0,
+                dew_point_c=5.5,
+                observed_at=T0,
+            ),
+            next_services=[{"trainNo": "20002", "schedDep": T0 + 3600}],
+        )
+    )
+    snapshots.append(
+        make_snapshot(
+            now=T0,
+            sched_arr=T0 - 120,
+            delay_min=5,
+            sched_dep=T0 + 1800,
+            observed_age_sec=1380,
+        )
+    )
+    snapshots.append(make_snapshot(now=T0, delay_min=None))
+    snapshots.append(
+        make_snapshot(
+            now=T0,
+            sched_arr=T0 - 60,
+            delay_min=0,
+            sched_dep=T0 - 10,
+        )
+    )
+    return snapshots
+
+
+def test_every_number_in_every_synthetic_sentence_is_an_engine_output():
     checked = 0
-    for sc in SCENARIOS:
-        res = run_scenario(sc)
-        for tick in res.ticks:
-            ctx = {"platform": observed_leg2_platform(tick.snapshot.leg2.platform)}
-            violations = check_explain_numbers(tick.decision, tick.decision.explain, ctx)
-            assert violations == [], f"{sc.id} @{tick.at_sec}s: {violations}"
-            assert len(tick.decision.explain) > 0
-            for rec in tick.decision.explain:
-                assert isinstance(rec.rule_id, str) and rec.rule_id
-                assert math.isfinite(rec.margin)
-                assert len(rec.sentence) > 0
-                checked += 1
+    for index, snapshot in enumerate(_synthetic_snapshots()):
+        memory = {"state": "AT_RISK"} if index % 7 == 0 else None
+        decision = evaluate(snapshot, T0, memory)
+        ctx = {"platform": observed_leg2_platform(snapshot.leg2.platform)}
+        violations = check_explain_numbers(decision, decision.explain, ctx)
+        assert violations == [], f"snapshot {index}: {violations}"
+        assert len(decision.explain) > 0
+        for rec in decision.explain:
+            assert isinstance(rec.rule_id, str) and rec.rule_id
+            assert math.isfinite(rec.margin)
+            assert len(rec.sentence) > 0
+            checked += 1
     assert checked > 50
 
 
 def test_never_uses_guarantee_language_like_you_will_miss():
-    for sc in SCENARIOS:
-        for tick in run_scenario(sc).ticks:
-            for rec in tick.decision.explain:
-                lower = rec.sentence.lower()
-                assert "you will miss" not in lower
-                assert "guarantee" not in lower
+    for snapshot in _synthetic_snapshots():
+        decision = evaluate(snapshot, T0, None)
+        for rec in decision.explain:
+            lower = rec.sentence.lower()
+            assert "you will miss" not in lower
+            assert "guarantee" not in lower
 
 
 def test_state_sentence_percentages_match_the_decision():
-    for sc in SCENARIOS:
-        for tick in run_scenario(sc).ticks:
-            d = tick.decision
-            state_rec = d.explain[0]
-            assert state_rec.rule_id == f"STATE_{d.state}"
-            if d.state != "UNKNOWN" and d.state != "MISSED":
-                assert f"{_pct(d.p_make)}%" in state_rec.sentence
-                assert f"{_pct(d.p_low)}%" in state_rec.sentence
+    for snapshot in _synthetic_snapshots():
+        d = evaluate(snapshot, T0, None)
+        state_rec = d.explain[0]
+        assert state_rec.rule_id == f"STATE_{d.state}"
+        if d.state != "UNKNOWN" and d.state != "MISSED":
+            assert f"{_pct(d.p_make)}%" in state_rec.sentence
+            assert f"{_pct(d.p_low)}%" in state_rec.sentence
 
 
 def test_slack_sentence_interpolates_departure_arrival_walk_slack_and_sigma():
@@ -66,28 +114,37 @@ def test_slack_sentence_interpolates_departure_arrival_walk_slack_and_sigma():
         r"^Slack = departure (\d\d:\d\d) − expected arrival (\d\d:\d\d) − platform change "
         r"(-?[\d.]+) min = (-?[\d.]+) min; uncertainty sigma (-?[\d.]+) min\.$"
     )
-    for sc in SCENARIOS:
-        for tick in run_scenario(sc).ticks:
-            d = tick.decision
-            if d.state == "UNKNOWN":
-                continue
-            rec = next(e for e in d.explain if e.rule_id == "SLACK_ARITHMETIC")
-            match = pattern.match(rec.sentence)
-            assert match is not None, rec.sentence
-            assert match.group(1) == format_ist_clock(d.parts.dep_est)
-            assert match.group(2) == format_ist_clock(d.parts.arr_est)
-            assert float(match.group(3)) == round_half_up((d.parts.walk / 60) * 10) / 10
-            assert float(match.group(4)) == round_half_up((d.slack_sec / 60) * 10) / 10
-            assert float(match.group(5)) == round_half_up((d.sigma_sec / 60) * 10) / 10
-            assert rec.margin == d.slack_sec
+    for snapshot in _synthetic_snapshots():
+        d = evaluate(snapshot, T0, None)
+        if d.state == "UNKNOWN":
+            continue
+        rec = next(e for e in d.explain if e.rule_id == "SLACK_ARITHMETIC")
+        match = pattern.match(rec.sentence)
+        assert match is not None, rec.sentence
+        assert match.group(1) == format_ist_clock(d.parts.dep_est)
+        assert match.group(2) == format_ist_clock(d.parts.arr_est)
+        assert float(match.group(3)) == round_half_up((d.parts.walk / 60) * 10) / 10
+        assert float(match.group(4)) == round_half_up((d.slack_sec / 60) * 10) / 10
+        assert float(match.group(5)) == round_half_up((d.sigma_sec / 60) * 10) / 10
+        assert rec.margin == d.slack_sec
 
 
 def test_counterfactual_reach_by_is_dep_est_minus_120_and_platform_only_when_observed():
     assert BOARDING_BUFFER_SEC == 120
-    # Howrah tick 0: leg 2 observed on platform 1, depEst 21:58 -> reach by 21:56 IST
-    howrah_sc = next(s for s in SCENARIOS if s.id == "tight-change-howrah")
-    howrah = run_scenario(howrah_sc).ticks[0]
-    d = howrah.decision
+    arr = parse_ist_iso("2026-12-20T21:24:00+05:30")
+    dep = parse_ist_iso("2026-12-20T21:58:00+05:30")
+    now = parse_ist_iso("2026-12-20T21:22:00+05:30")
+    observed = make_snapshot(
+        now=now,
+        sched_arr=arr,
+        delay_min=0,
+        sched_dep=dep,
+        observed_age_sec=30,
+        leg1_platform={"platform": 1},
+        leg2_platform={"platform": 1},
+        next_services=[{"trainNo": "20001", "schedDep": dep + 3600}],
+    )
+    d = evaluate(observed, now, None)
     assert reach_by_time(d.parts.dep_est) == d.parts.dep_est - 120
     cf = next(e for e in d.explain if e.rule_id == "COUNTERFACTUAL")
     assert cf.sentence == (
@@ -96,9 +153,12 @@ def test_counterfactual_reach_by_is_dep_est_minus_120_and_platform_only_when_obs
     assert cf.sentence == "If you're on platform 1 by 21:56 IST, you make it."
     assert cf.margin == d.slack_sec - 120
 
-    # Unknown platform: the platform clause is omitted.
     unknown = evaluate(
-        make_snapshot(now=T0, leg2_platform=None, next_services=[{"trainNo": "20001", "schedDep": T0 + 3600}]),
+        make_snapshot(
+            now=T0,
+            leg2_platform=None,
+            next_services=[{"trainNo": "20001", "schedDep": T0 + 3600}],
+        ),
         T0,
         None,
     )
@@ -108,7 +168,6 @@ def test_counterfactual_reach_by_is_dep_est_minus_120_and_platform_only_when_obs
     )
     assert check_explain_numbers(unknown, unknown.explain, {"platform": None}) == []
 
-    # Tentative platform is not trusted for the counterfactual.
     tentative = evaluate(
         make_snapshot(
             now=T0,
@@ -124,42 +183,62 @@ def test_counterfactual_reach_by_is_dep_est_minus_120_and_platform_only_when_obs
 
 
 def test_fog_sentences_carry_only_engine_fog_numbers():
-    fog_sc = next(s for s in SCENARIOS if s.id == "fog-morning-ndls")
-    d = run_scenario(fog_sc).ticks[0].decision
+    now = parse_ist_iso("2026-12-20T07:00:00+05:30")
+    snapshot = make_snapshot(
+        now=now,
+        fog=FogObservation(
+            airport="VILK",
+            visibility_m=250.0,
+            temp_c=9.0,
+            dew_point_c=8.5,
+            observed_at=now,
+        ),
+        next_services=[{"trainNo": "20003", "schedDep": now + 3600}],
+    )
+    d = evaluate(snapshot, now, None)
+    assert d.parts.fog > 0
     stretch = next(e for e in d.explain if e.rule_id == "FOG_STRETCH")
     assert stretch.sentence == (
         f"Fog risk {_pct(d.parts.fog)}%: the platform change is stretched and "
         f"{int(round_half_up(25 * d.parts.fog))} min is added to the walk."
     )
-    earlier = next(e for e in d.explain if e.rule_id == "FOG_EARLIER_SERVICE")
-    assert f"{_pct(d.parts.fog)}%" in earlier.sentence
-    assert earlier.rule_id == "FOG_EARLIER_SERVICE"
-    assert check_explain_numbers(d, d.explain, {"platform": 12}) == []
+    if d.parts.fog >= 0.30:
+        earlier = next(e for e in d.explain if e.rule_id == "FOG_EARLIER_SERVICE")
+        assert f"{_pct(d.parts.fog)}%" in earlier.sentence
+        assert earlier.rule_id == "FOG_EARLIER_SERVICE"
+    assert check_explain_numbers(d, d.explain, {"platform": 3}) == []
 
 
 def test_next_service_and_stale_sentences_are_engine_derived():
-    fog_sc = next(s for s in SCENARIOS if s.id == "fog-morning-ndls")
-    d = run_scenario(fog_sc).ticks[0].decision
+    snapshot = make_snapshot(
+        now=T0,
+        next_services=[{"trainNo": "20001", "schedDep": T0 + 3600}],
+    )
+    d = evaluate(snapshot, T0, None)
     next_rec = next(e for e in d.explain if e.rule_id == "NEXT_SERVICE")
     assert d.next_service is not None
     assert d.next_service.train_no in next_rec.sentence
     assert format_ist_clock(d.next_service.dep) in next_rec.sentence
     assert f"{_pct(d.next_service.p_make)}%" in next_rec.sentence
 
-    stale_sc = next(s for s in SCENARIOS if s.id == "stale-feed")
-    stale_tick = run_scenario(stale_sc).by_at_sec[1380]
-    hold = next(e for e in stale_tick.decision.explain if e.rule_id == "STALE_HOLD_AT_RISK")
+    stale_snapshot = make_snapshot(
+        now=T0,
+        sched_arr=T0 - 120,
+        delay_min=5,
+        sched_dep=T0 + 1800,
+        observed_age_sec=1380,
+    )
+    stale_decision = evaluate(stale_snapshot, T0, {"state": "AT_RISK"})
+    hold = next(e for e in stale_decision.explain if e.rule_id == "STALE_HOLD_AT_RISK")
     assert hold.sentence == (
-        f"Latest update is {int(round_half_up(stale_tick.decision.parts.stale_sec / 60))} min old: "
+        f"Latest update is {int(round_half_up(stale_decision.parts.stale_sec / 60))} min old: "
         "AT_RISK is held until fresh data arrives."
     )
-    assert hold.margin == stale_tick.decision.parts.stale_sec - 600
+    assert hold.margin == stale_decision.parts.stale_sec - 600
 
 
 def test_flags_fabricated_numbers_that_are_not_engine_outputs():
-    howrah_sc = next(s for s in SCENARIOS if s.id == "tight-change-howrah")
-    tick = run_scenario(howrah_sc).ticks[1]
-    d = tick.decision
+    d = evaluate(make_snapshot(now=T0, delay_min=600), T0, None)
     assert d.state == "AT_RISK"
     tampered = [
         *d.explain,
@@ -174,9 +253,7 @@ def test_flags_fabricated_numbers_that_are_not_engine_outputs():
 
 
 def test_build_explain_is_deterministic_and_allowed_tokens_come_from_decision():
-    howrah_sc = next(s for s in SCENARIOS if s.id == "tight-change-howrah")
-    tick = run_scenario(howrah_sc).ticks[1]
-    d = tick.decision
+    d = evaluate(make_snapshot(now=T0, delay_min=600), T0, None)
     again = build_explain(d, {"platform": 3})
     assert again == d.explain
     allowed = allowed_number_tokens(d, {"platform": 3})

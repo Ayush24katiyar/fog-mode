@@ -1,9 +1,9 @@
 """Fixture loading for Fog Mode.
 
 Paths resolve from this file's location (``<repo>/fixtures``), never from the
-current working directory, so tests and Lambda handlers behave the same
-wherever they are launched. Set ``FOG_MODE_FIXTURES_DIR`` to point at another
-fixtures directory (e.g. a staged Lambda bundle or a test temp dir).
+current working directory, so API processes and tests behave the same wherever
+they are launched. Set ``FOG_MODE_FIXTURES_DIR`` to point at another fixtures
+directory (e.g. a test temp dir).
 
 This module only depends on the standard library at import time and is safe to
 import without FastAPI. The typed station helpers import engine types lazily.
@@ -31,14 +31,8 @@ def fixtures_dir() -> Path:
     return REPO_ROOT / "fixtures"
 
 
-def scenarios_dir() -> Path:
-    """Resolve the scenarios directory inside the fixtures directory."""
-    return fixtures_dir() / "scenarios"
-
-
-# Import-time convenience constants (the functions above honour runtime env changes).
+# Import-time convenience constant (the functions above honour runtime env changes).
 FIXTURES_DIR = fixtures_dir()
-SCENARIOS_DIR = scenarios_dir()
 
 
 def _read_json(path: Path) -> Any:
@@ -59,25 +53,6 @@ def load_fog_prior() -> dict[str, Any]:
 def load_delay_prior() -> dict[str, Any]:
     """Winter delay prior fixture (category x season quantiles)."""
     return _read_json(fixtures_dir() / "winter-delay-prior.json")
-
-
-def scenario_path(name: str | Path) -> Path:
-    """Resolve a scenario by id (``stale-feed``) or filename (``stale-feed.json``)."""
-    path = Path(name)
-    if path.suffix == ".json" and path.exists():
-        return path
-    filename = path.name if path.suffix == ".json" else f"{path.name}.json"
-    return scenarios_dir() / filename
-
-
-def load_scenario(name: str | Path) -> dict[str, Any]:
-    """Load one scenario JSON file by id, filename or explicit path."""
-    return _read_json(scenario_path(name))
-
-
-def load_scenarios() -> list[dict[str, Any]]:
-    """Load every scenario JSON file, sorted by filename."""
-    return [_read_json(path) for path in sorted(scenarios_dir().glob("*.json"))]
 
 
 def station_records() -> list[dict[str, Any]]:
@@ -114,16 +89,11 @@ __all__ = [
     "ENV_FIXTURES_DIR",
     "FIXTURES_DIR",
     "REPO_ROOT",
-    "SCENARIOS_DIR",
     "fixtures_dir",
     "load_delay_prior",
     "load_fog_prior",
     "load_platform_fixture",
-    "load_scenario",
-    "load_scenarios",
     "platform_fixture_stations",
-    "scenario_path",
-    "scenarios_dir",
     "station_by_code",
     "station_params",
     "station_records",

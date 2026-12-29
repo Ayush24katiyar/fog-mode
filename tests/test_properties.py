@@ -3,15 +3,7 @@ import math
 import re
 from pathlib import Path
 
-from conftest import (
-    FIXTURES_DIR,
-    SCENARIOS_DIR,
-    T0,
-    load_scenario_files,
-    make_snapshot,
-    non_finite_paths,
-    run_scenario,
-)
+from conftest import FIXTURES_DIR, T0, make_snapshot, non_finite_paths
 
 from app.engine import (
     DecisionState,
@@ -27,7 +19,53 @@ from app.engine import (
 
 SEVERITY: dict[str, int] = {"SAFE": 0, "WATCH": 1, "AT_RISK": 2, "UNKNOWN": 3, "MISSED": 4}
 ENGINE_DIR = Path(__file__).resolve().parents[1] / "app" / "engine"
-SCENARIOS = load_scenario_files()
+
+
+def _synthetic_cases():
+    cases = []
+    for delay in (None, -5, 0, 5, 15, 45, 120, 600):
+        for dep_offset in (600, 1800, 3600):
+            cases.append(
+                make_snapshot(
+                    now=T0,
+                    sched_arr=T0 - 120,
+                    delay_min=delay,
+                    sched_dep=T0 + dep_offset,
+                    observed_age_sec=30,
+                    next_services=[{"trainNo": "20001", "schedDep": T0 + 5400}],
+                )
+            )
+    cases.append(
+        make_snapshot(
+            now=T0,
+            sched_arr=T0 - 60,
+            delay_min=0,
+            sched_dep=T0 - 10,
+        )
+    )
+    cases.append(
+        make_snapshot(
+            now=T0,
+            fog=FogObservation(
+                airport="VIDP",
+                visibility_m=400.0,
+                temp_c=7.0,
+                dew_point_c=6.5,
+                observed_at=T0,
+            ),
+            next_services=[{"trainNo": "20002", "schedDep": T0 + 3600}],
+        )
+    )
+    cases.append(
+        make_snapshot(
+            now=T0,
+            observed_age_sec=1500,
+            sched_arr=T0 - 120,
+            delay_min=5,
+            sched_dep=T0 + 1800,
+        )
+    )
+    return cases
 
 
 def test_p_make_monotone_increasing_in_slack_with_p_low_le_p_make_in_unit_interval():
@@ -92,7 +130,7 @@ def test_stale_feed_never_raises_at_risk_and_holds_previous_at_risk():
                     now=T0,
                     sched_arr=T0 - 1200,
                     delay_min=delay,
-                    sched_dep=T0 + 600,  # timetable plan is feasible and still ahead
+                    sched_dep=T0 + 600,
                     observed_age_sec=age,
                     next_services=[{"trainNo": "20001", "schedDep": T0 + 3600}],
                 )
@@ -100,7 +138,6 @@ def test_stale_feed_never_raises_at_risk_and_holds_previous_at_risk():
                 d = evaluate(snap, T0, memory)
                 assert any(r.rule_id == "STALE_FEED" for r in d.reasons)
                 if prev == "AT_RISK":
-                    # Stale evidence never clears AT_RISK (freshness is 601..2000 s).
                     assert d.state == "AT_RISK"
                     assert any(r.rule_id == "STALE_HOLD_AT_RISK" for r in d.reasons)
                 else:
@@ -260,26 +297,25 @@ def test_engine_files_never_call_wall_clock_randomness_network_or_io_apis():
             assert re.search(pattern, code) is None, f"{file.name}: forbidden {label}"
 
 
-def test_every_scenario_decision_has_finite_numbers_and_canonical_provenance():
-    for sc in SCENARIOS:
-        for tick in run_scenario(sc).ticks:
-            d = tick.decision
-            assert non_finite_paths(d) == [], f"{sc.id}@{tick.at_sec}"
-            assert d.provenance is not None
-            assert d.provenance.label in ("LIVE", "REPLAY", "SIMULATED")
-            assert len(d.provenance.sources) > 0
-            for source in d.provenance.sources:
-                assert isinstance(source.name, str) and source.name
-                assert math.isfinite(source.age_sec) and source.age_sec >= 0
-                assert source.basis in ("measured", "inferred", "guessed")
-                assert source.at is None or isinstance(source.at, str)
-            for reason in d.reasons:
-                assert isinstance(reason.rule_id, str) and reason.rule_id
-                assert isinstance(reason.text, str) and reason.text
-            for rec in d.explain:
-                assert isinstance(rec.rule_id, str)
-                assert math.isfinite(rec.margin)
-                assert isinstance(rec.sentence, str)
+def test_every_synthetic_decision_has_finite_numbers_and_canonical_provenance():
+    for index, snap in enumerate(_synthetic_cases()):
+        d = evaluate(snap, T0, {"state": "AT_RISK"} if index % 9 == 0 else None)
+        assert non_finite_paths(d) == [], f"case {index}"
+        assert d.provenance is not None
+        assert d.provenance.label in ("LIVE", "REPLAY", "SIMULATED")
+        assert len(d.provenance.sources) > 0
+        for source in d.provenance.sources:
+            assert isinstance(source.name, str) and source.name
+            assert math.isfinite(source.age_sec) and source.age_sec >= 0
+            assert source.basis in ("measured", "inferred", "guessed")
+            assert source.at is None or isinstance(source.at, str)
+        for reason in d.reasons:
+            assert isinstance(reason.rule_id, str) and reason.rule_id
+            assert isinstance(reason.text, str) and reason.text
+        for rec in d.explain:
+            assert isinstance(rec.rule_id, str)
+            assert math.isfinite(rec.margin)
+            assert isinstance(rec.sentence, str)
 
 
 def test_decision_json_has_canonical_shape_no_confidence_optional_platform_and_aliases():
@@ -303,49 +339,48 @@ def test_decision_json_has_canonical_shape_no_confidence_optional_platform_and_a
     expected_part_keys = sorted(
         ["arrEst", "depEst", "walk", "sigmaArr", "sigmaWalk", "sigmaDep", "staleSec", "fog"]
     )
-    for sc in SCENARIOS:
-        for tick in run_scenario(sc).ticks:
-            d = tick.decision
-            dumped = d.model_dump(by_alias=True)
-            assert sorted(dumped.keys()) == expected_keys
-            assert sorted(dumped["parts"].keys()) == expected_part_keys
-            assert "confidence" not in dumped
-            assert set(dumped["provenance"].keys()) == {"label", "sources"}
-            assert all(set(src.keys()) == {"name", "at", "ageSec", "basis"} for src in dumped["provenance"]["sources"])
-            for reason in dumped["reasons"]:
-                assert "severity" not in reason  # omitted when unset
-            assert isinstance(d.alternatives, list)
-            assert len(d.alternatives) <= 3
-            if d.next_service is not None:
-                next_dump = d.next_service.model_dump(by_alias=True)
-                assert "status" not in next_dump
-                assert set(next_dump.keys()) <= {
-                    "trainNo",
-                    "dep",
-                    "pMake",
-                    "bufferMin",
-                    "platform",
-                    "platformTentative",
-                }
-            for alt in d.alternatives:
-                alt_dump = alt.model_dump(by_alias=True)
-                assert alt.status in ("catchable", "cant_make_it")
-                assert "status" in alt_dump
-                if alt.platform is None:
-                    assert "platform" not in alt_dump
-                    assert "platformTentative" not in alt_dump
-                if "platformTentative" in alt_dump:
-                    assert alt_dump["platformTentative"] is True
-                    assert "platform" in alt_dump
-            assert json.loads(d.model_dump_json()) == d.model_dump(mode="json")
+    for snap in _synthetic_cases():
+        d = evaluate(snap, T0, None)
+        dumped = d.model_dump(by_alias=True)
+        assert sorted(dumped.keys()) == expected_keys
+        assert sorted(dumped["parts"].keys()) == expected_part_keys
+        assert "confidence" not in dumped
+        assert set(dumped["provenance"].keys()) == {"label", "sources"}
+        assert all(
+            set(src.keys()) == {"name", "at", "ageSec", "basis"}
+            for src in dumped["provenance"]["sources"]
+        )
+        for reason in dumped["reasons"]:
+            assert "severity" not in reason
+        assert isinstance(d.alternatives, list)
+        assert len(d.alternatives) <= 3
+        if d.next_service is not None:
+            next_dump = d.next_service.model_dump(by_alias=True)
+            assert "status" not in next_dump
+            assert set(next_dump.keys()) <= {
+                "trainNo",
+                "dep",
+                "pMake",
+                "bufferMin",
+                "platform",
+                "platformTentative",
+            }
+        for alt in d.alternatives:
+            alt_dump = alt.model_dump(by_alias=True)
+            assert alt.status in ("catchable", "cant_make_it")
+            assert "status" in alt_dump
+            if alt.platform is None:
+                assert "platform" not in alt_dump
+                assert "platformTentative" not in alt_dump
+            if "platformTentative" in alt_dump:
+                assert alt_dump["platformTentative"] is True
+                assert "platform" in alt_dump
+        assert json.loads(d.model_dump_json()) == d.model_dump(mode="json")
 
 
 def test_all_fixture_files_carry_provenance_metadata():
-    files = [
-        *sorted(FIXTURES_DIR.glob("*.json")),
-        *sorted(SCENARIOS_DIR.glob("*.json")),
-    ]
-    assert len(files) >= 8  # 3 data fixtures + >= 4 scenarios
+    files = sorted(FIXTURES_DIR.glob("*.json"))
+    assert len(files) >= 3
     for file in files:
         data = json.loads(file.read_text(encoding="utf-8"))
         prov = data.get("_provenance")
@@ -353,11 +388,13 @@ def test_all_fixture_files_carry_provenance_metadata():
         for key in ("source", "licence", "status", "date"):
             assert isinstance(prov.get(key), str), f"{file.name}.{key}"
             assert len(prov[key]) > 0, f"{file.name}.{key}"
-        assert re.search(r"measured|inferred|guessed|SIMULATED|REPLAY", str(prov["status"]), re.IGNORECASE)
+        assert re.search(
+            r"measured|inferred|guessed|SIMULATED|REPLAY", str(prov["status"]), re.IGNORECASE
+        )
 
 
 def test_evaluate_returns_identical_decisions_for_identical_inputs():
-    for sc in SCENARIOS:
-        first = [tick.decision for tick in run_scenario(sc).ticks]
-        second = [tick.decision for tick in run_scenario(sc).ticks]
-        assert first == second
+    cases = _synthetic_cases()
+    first = [evaluate(snap, T0, None) for snap in cases]
+    second = [evaluate(snap, T0, None) for snap in cases]
+    assert first == second

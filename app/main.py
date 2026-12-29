@@ -47,7 +47,7 @@ def create_app() -> FastAPI:
         version=ENGINE_VERSION,
         description=(
             "Connection-risk companion for two-leg Indian Railways winter journeys. "
-            "Decision aid, not a guarantee; replay/demo data is synthetic."
+            "Live RailRadar and Open-Meteo data; decision aid, not a guarantee."
         ),
         docs_url="/docs",
         redoc_url=None,
@@ -104,7 +104,7 @@ def create_app() -> FastAPI:
         return _error_response(500, {"code": "INTERNAL", "message": "Internal server error."})
 
     app.include_router(api_router)
-    # OPTIONS /{proxy+} preflight is answered by HandlerCORSMiddleware (204 + CORS headers);
+    # OPTIONS preflight is answered by HandlerCORSMiddleware (204 + CORS headers);
     # a catch-all route here would turn unknown paths' 404s into 405s.
     return app
 

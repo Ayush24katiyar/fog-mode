@@ -1,8 +1,7 @@
 """Handler-managed CORS.
 
-API Gateway HTTP API has no CorsConfiguration in infra/template.yaml; this pure
-ASGI middleware stamps CORS headers on every HTTP response (200, 204 preflight,
-403, 404, 422, 500 ...). ``ALLOWED_ORIGINS`` is a comma-separated list; ``*``
+This pure ASGI middleware stamps CORS headers on every HTTP response (200, 204
+preflight, 403, 404, 422, 500 ...). ``ALLOWED_ORIGINS`` is a comma-separated list; ``*``
 (the default) allows any origin. With a locked list the request's ``Origin`` is
 echoed only when it matches (plus ``Vary: Origin``); disallowed origins get no
 ``Access-Control-Allow-Origin`` header. Nothing sensitive is exposed
@@ -94,8 +93,7 @@ class HandlerCORSMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
-        # CORS preflight: the HTTP API routes OPTIONS /{proxy+} to this handler, so answer
-        # every preflight here with 204 + CORS headers (never reaches the router).
+        # Answer every CORS preflight here with 204 + CORS headers (never reaches the router).
         if str(scope.get("method", "")).upper() == "OPTIONS":
             await send_with_cors({"type": "http.response.start", "status": 204, "headers": []})
             await send_with_cors({"type": "http.response.body", "body": b""})

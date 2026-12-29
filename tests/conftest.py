@@ -1,49 +1,26 @@
-"""Shared pytest helpers: snapshot factory and scenario runner.
-
-Mirrors ``tests/helpers.ts`` from the TypeScript engine, adapted to the
-canonical Python models. Timeline ``at_sec`` is seconds elapsed since the
-scenario's ``start_at`` (an IST ISO timestamp).
-"""
+"""Shared pytest helpers: snapshot factory and engine assertions."""
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import fields, is_dataclass
 from typing import Any
 
 from pydantic import BaseModel
 
 from app.engine import (
-    Decision,
     EngineOptions,
-    EvaluateMemory,
-    FogObservation,
     LegSnapshot,
-    NextCandidate,
     PlatformObservation,
-    Scenario,
-    ScenarioCandidateDef,
-    ScenarioLegUpdate,
-    ScenarioPayload,
     Snapshot,
-    SnapshotProvenance,
     StationParams,
-    advance_memory,
-    evaluate,
     is_finite_num,
     ist_to_epoch,
-    parse_ist_iso,
 )
-from app.fixtures import (
-    fixtures_dir,
-    load_platform_fixture,
-    load_scenarios,
-    scenarios_dir,
-)
+from app.fixtures import fixtures_dir, load_platform_fixture
 from app.fixtures import station_params as _station_params
 
 FIXTURES_DIR = fixtures_dir()
-SCENARIOS_DIR = scenarios_dir()
 
 #: 2026-12-20 10:00:00 IST
 T0 = ist_to_epoch(2026, 12, 20, 10, 0, 0)
@@ -63,182 +40,6 @@ def fixture_stations() -> list[StationParams]:
 
 def station_by_code(code: str) -> StationParams | None:
     return _station_params(code)
-
-
-def load_scenario_files() -> list[Scenario]:
-    return [Scenario.model_validate(raw) for raw in load_scenarios()]
-
-
-def parse_iso_or_none(value: str | None) -> float | None:
-    return parse_ist_iso(value) if isinstance(value, str) else None
-
-
-def parse_candidate(candidate: ScenarioCandidateDef) -> NextCandidate:
-    return NextCandidate(
-        train_no=candidate.train_no,
-        sched_dep=parse_iso_or_none(candidate.sched_dep),
-        exp_dep=parse_iso_or_none(candidate.exp_dep),
-        delay_min=candidate.delay_min,
-        cancelled=candidate.cancelled is True,
-        platform=candidate.platform,
-        platform_tentative=candidate.platform_tentative is True,
-        sigma_dep_sec=candidate.sigma_dep_sec,
-    )
-
-
-def apply_leg_update(leg: LegSnapshot, upd: ScenarioLegUpdate, now: float) -> LegSnapshot:
-    nxt = leg.model_copy(deep=True)
-    fields = upd.model_fields_set
-    if "delay_min" in fields:
-        nxt.delay_min = upd.delay_min
-    if "dep_delay_min" in fields:
-        nxt.dep_delay_min = upd.dep_delay_min
-    if "type" in fields:
-        nxt.type = upd.type
-    if "status" in fields:
-        nxt.status = upd.status
-    if "platform" in fields:
-        if upd.platform is not None:
-            nxt.platform = PlatformObservation(
-                platform=upd.platform.platform,
-                tentative=upd.platform.tentative is True,
-            )
-        else:
-            nxt.platform = None
-    if "sched_arr" in fields:
-        nxt.sched_arr = parse_iso_or_none(upd.sched_arr)
-    if "exp_arr" in fields:
-        nxt.exp_arr = parse_iso_or_none(upd.exp_arr)
-    if "sched_dep" in fields:
-        nxt.sched_dep = parse_iso_or_none(upd.sched_dep)
-    if "exp_dep" in fields:
-        nxt.exp_dep = parse_iso_or_none(upd.exp_dep)
-    if "sigma_arr_sec" in fields:
-        nxt.sigma_arr_sec = upd.sigma_arr_sec
-    if "sigma_dep_sec" in fields:
-        nxt.sigma_dep_sec = upd.sigma_dep_sec
-    if isinstance(upd.observed_at, str):
-        nxt.observed_at = parse_ist_iso(upd.observed_at)
-    if is_finite_num(upd.age_sec):
-        nxt.observed_at = now - float(upd.age_sec)
-    return nxt
-
-
-@dataclass
-class ScenarioTickResult:
-    at_sec: float
-    now: float
-    decision: Decision
-    memory: EvaluateMemory
-    snapshot: Snapshot
-
-
-@dataclass
-class ScenarioRun:
-    scenario: Scenario
-    ticks: list[ScenarioTickResult]
-    by_at_sec: dict[float, ScenarioTickResult]
-
-
-def run_scenario(sc: Scenario) -> ScenarioRun:
-    start_at = parse_ist_iso(sc.start_at)
-    stale_after_sec = sc.stale_after_sec if is_finite_num(sc.stale_after_sec) else 600
-    station: StationParams | None = (
-        sc.station
-        if sc.station is not None
-        else (station_by_code(sc.station_code) if sc.station_code else None)
-    )
-    fog: FogObservation | None = sc.fog.model_copy() if sc.fog is not None else None
-    next_services: list[NextCandidate] = [parse_candidate(c) for c in (sc.next_services or [])]
-
-    leg1 = LegSnapshot(
-        train_no=sc.legs.leg1.train_no,
-        sched_arr=parse_iso_or_none(sc.legs.leg1.sched_arr),
-        exp_arr=parse_iso_or_none(sc.legs.leg1.exp_arr),
-        delay_min=None,
-        platform=None,
-        observed_at=None,
-        source=sc.legs.leg1.source or "SIMULATED leg1",
-    )
-    leg2 = LegSnapshot(
-        train_no=sc.legs.leg2.train_no,
-        sched_dep=parse_iso_or_none(sc.legs.leg2.sched_dep),
-        exp_dep=parse_iso_or_none(sc.legs.leg2.exp_dep),
-        dep_delay_min=None,
-        platform=None,
-        observed_at=None,
-        source=sc.legs.leg2.source or "SIMULATED leg2",
-    )
-
-    memory: EvaluateMemory | None = None
-    next_seq: float = 0
-    last_seq: float | None = None
-    ticks: list[ScenarioTickResult] = []
-
-    for ev in sc.timeline:
-        now = start_at + ev.at_sec
-        if ev.type == "feed":
-            payload = ev.payload if ev.payload is not None else ScenarioPayload()
-            if payload.leg1 is not None:
-                leg1 = apply_leg_update(leg1, payload.leg1, now)
-            if payload.leg2 is not None:
-                leg2 = apply_leg_update(leg2, payload.leg2, now)
-            if "fog" in payload.model_fields_set:
-                fog = payload.fog.model_copy() if payload.fog is not None else None
-            if (
-                "next_services" in payload.model_fields_set
-                and payload.next_services is not None
-            ):
-                next_services = [parse_candidate(c) for c in payload.next_services]
-            if is_finite_num(payload.evidence_seq):
-                seq: float = float(payload.evidence_seq)  # type: ignore[arg-type]
-                next_seq = max(next_seq, seq)
-            else:
-                next_seq += 1
-                seq = next_seq
-            last_seq = seq
-        elif ev.type == "duplicate":
-            seq = last_seq if last_seq is not None else 1
-            last_seq = seq
-        else:
-            next_seq += 1
-            seq = next_seq
-            last_seq = seq
-
-        observed_at = (
-            float(leg1.observed_at) if is_finite_num(leg1.observed_at) else None
-        )
-        snapshot = Snapshot(
-            v=1,
-            scenario_id=sc.id,
-            label=sc.label,
-            evidence_seq=seq,
-            observed_at=observed_at,
-            leg1=leg1.model_copy(deep=True),
-            leg2=leg2.model_copy(deep=True),
-            station=station.model_copy(deep=True) if station is not None else None,
-            fog=fog.model_copy() if fog is not None else None,
-            next_services=[c.model_copy() for c in next_services],
-            options=EngineOptions(stale_after_sec=stale_after_sec),
-            provenance=SnapshotProvenance(
-                sources=[sc.scenario_provenance.source],
-                notes=[sc.scenario_provenance.status],
-            ),
-        )
-        decision = evaluate(snapshot, now, memory)
-        memory = advance_memory(memory, snapshot, decision)
-        ticks.append(
-            ScenarioTickResult(
-                at_sec=ev.at_sec,
-                now=now,
-                decision=decision,
-                memory=memory,
-                snapshot=snapshot,
-            )
-        )
-
-    by_at_sec = {tick.at_sec: tick for tick in ticks}
-    return ScenarioRun(scenario=sc, ticks=ticks, by_at_sec=by_at_sec)
 
 
 def make_snapshot(
@@ -378,16 +179,11 @@ def non_finite_paths(value: Any, path: str = "$") -> list[str]:
 
 __all__ = [
     "FIXTURES_DIR",
-    "SCENARIOS_DIR",
     "T0",
-    "ScenarioRun",
-    "ScenarioTickResult",
     "fixture_stations",
-    "load_scenario_files",
     "make_snapshot",
     "non_finite_paths",
     "observed_leg2_platform",
     "platform_fixture_data",
-    "run_scenario",
     "station_by_code",
 ]

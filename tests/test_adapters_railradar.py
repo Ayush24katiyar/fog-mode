@@ -10,6 +10,7 @@ from app.adapters.railradar import (
     RailRadarClient,
     parse_station_live,
     parse_train_live,
+    parse_train_schedule,
     parse_trains_between,
 )
 from app.engine import parse_ist_iso
@@ -54,6 +55,38 @@ LIVE_PAYLOAD = {
         "executionTime": 20,
         "source": "hybrid",
     },
+}
+
+SCHEDULE_PAYLOAD = {
+    "success": True,
+    "data": {
+        "train": {"number": "12952", "name": "New Delhi Rajdhani"},
+        "route": [
+            {
+                "sequence": 1,
+                "station": {"code": "GZB", "name": "Ghaziabad"},
+                "arrival": "05:35",
+                "arrivalDay": 1,
+                "departure": "05:40",
+                "departureDay": 1,
+                "platform": "3",
+                "isHalt": True,
+                "distance": 0,
+            },
+            {
+                "sequence": 2,
+                "station": {"code": "NDLS", "name": "New Delhi"},
+                "arrival": "06:10",
+                "arrivalDay": 1,
+                "departure": "06:15",
+                "departureDay": 1,
+                "platform": "9",
+                "isHalt": True,
+                "distance": 25,
+            },
+        ],
+    },
+    "meta": {},
 }
 
 STATION_PAYLOAD = {
@@ -131,6 +164,20 @@ def test_parse_train_live_maps_cancellation_exceptions_to_status_and_flags():
     assert obs.platform_tentative is False
 
 
+def test_parse_train_schedule_maps_stops_days_and_platforms():
+    schedule = parse_train_schedule(SCHEDULE_PAYLOAD, train_no="12952")
+    assert schedule["trainNo"] == "12952"
+    assert schedule["name"] == "New Delhi Rajdhani"
+    assert [stop["stationCode"] for stop in schedule["route"]] == ["GZB", "NDLS"]
+    first = schedule["route"][0]
+    assert first["stationName"] == "Ghaziabad"
+    assert first["departure"] == "05:40"
+    assert first["departureDay"] == 1
+    assert first["arrivalDay"] == 1
+    assert first["platform"] == 3
+    assert first["isHalt"] is True
+
+
 def test_parse_station_live_and_trains_between():
     board = parse_station_live(STATION_PAYLOAD, "ndls")
     assert board["station"] == "NDLS"
@@ -150,6 +197,7 @@ def test_parse_station_live_and_trains_between():
             "name": "Shatabdi",
             "type": "SHT",
             "fromDeparture": "07:45",
+            "fromDay": 1,
             "toArrival": "15:20",
             "runDays": "Daily",
             "runningDaysBitmap": None,
@@ -188,7 +236,6 @@ def test_client_fetches_live_train_with_auth_header_and_caches():
     assert "TESTKEY-123" not in json.dumps(obs.model_dump(by_alias=True, mode="json"))
     assert "TESTKEY-123" not in str(obs)
 
-    # Second identical call is served from the TTL cache (no budget / HTTP call).
     again = client.fetch_train_live("12952", station="NDLS", date="2026-12-19")
     assert again.delay_min == 16
     assert len(requests) == 1
@@ -224,8 +271,13 @@ def test_client_maps_failures_to_adapter_unavailable(status, body, exc, reason):
         key="k",
         base_url="https://api.example.test",
         transport=httpx.MockTransport(
-            _handler(requests, payload=LIVE_PAYLOAD if body is None and exc is None else None,
-                     status=status, body=body, exc=exc)
+            _handler(
+                requests,
+                payload=LIVE_PAYLOAD if body is None and exc is None else None,
+                status=status,
+                body=body,
+                exc=exc,
+            )
         ),
         now_fn=lambda: T0,
     )
@@ -249,28 +301,29 @@ def test_client_rejects_unsuccessful_envelope():
     assert info.value.reason == "upstream_error"
 
 
-def test_client_cache_ttl_expiry_and_daily_budget_guard():
+def test_client_cache_ttl_expiry_and_monthly_budget_guard():
     requests = []
     clock = {"now": T0}
     client = RailRadarClient(
         key="k",
         base_url="https://api.example.test",
-        daily_budget=1,
+        monthly_budget=1,
         cache_ttl_sec=60,
         transport=httpx.MockTransport(_handler(requests, payload=LIVE_PAYLOAD)),
         now_fn=lambda: clock["now"],
     )
     client.fetch_train_live("12952")
     assert len(requests) == 1
+    assert client.monthly_used() == 1
 
-    # Distinct call exceeds the daily budget before any HTTP request is made.
     with pytest.raises(AdapterUnavailable) as info:
         client.fetch_train_live("12002")
-    assert info.value.reason == "daily_budget_exhausted"
+    assert info.value.reason == "monthly_budget_exhausted"
     assert len(requests) == 1
 
-    # Next IST day resets the budget.
-    clock["now"] = T0 + 86400
+    # Next IST month resets the budget.
+    clock["now"] = T0 + 12 * 86400
+    assert client.monthly_used() == 0
     client.fetch_train_live("12002")
     assert len(requests) == 2
 
@@ -291,7 +344,7 @@ def test_client_cache_expires_after_ttl():
     assert len(requests) == 2
 
 
-def test_client_station_and_between_endpoints():
+def test_client_station_schedule_and_between_endpoints():
     requests = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -300,6 +353,8 @@ def test_client_station_and_between_endpoints():
             return httpx.Response(200, json=STATION_PAYLOAD)
         if "/between/" in request.url.path:
             return httpx.Response(200, json=BETWEEN_PAYLOAD)
+        if request.url.path == "/v1/trains/12952":
+            return httpx.Response(200, json=SCHEDULE_PAYLOAD)
         return httpx.Response(404, json={"success": False})
 
     client = RailRadarClient(
@@ -313,6 +368,12 @@ def test_client_station_and_between_endpoints():
     assert requests[-1].url.path == "/v1/stations/NDLS/live"
     assert requests[-1].url.params["hours"] == "6"
 
-    between = client.fetch_trains_between("NDLS", "BPL")
+    between = client.fetch_trains_between("NDLS", "BPL", date="2026-12-29")
     assert between[0]["trainNo"] == "12004"
     assert requests[-1].url.path == "/v1/trains/between/NDLS/BPL"
+    assert requests[-1].url.params["date"] == "2026-12-29"
+
+    schedule = client.fetch_train_schedule("12952")
+    assert schedule["trainNo"] == "12952"
+    assert requests[-1].url.path == "/v1/trains/12952"
+    assert requests[-1].url.params["haltsOnly"] == "true"

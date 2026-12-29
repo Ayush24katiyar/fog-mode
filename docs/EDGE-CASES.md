@@ -1,5 +1,7 @@
 # Fog Mode — Edge-Case Catalog
 
+Engine notes; superseded deployment details live in [README.md](../README.md). Groups that mention replay, demo, SNS or AWS workers describe an earlier stack and are kept only as historical engine/adapter notes.
+
 11 groups, 103 IDs: 92 P0, 7 P1, 4 P2. Legend: **E** engine unit · **A** adapter fixture · **G** golden replay e2e · **I** AWS integration · **M** manual/demo · **S** security. Unmarked = P0; `(P1)` / `(P2)` = lower priority. `->` = expected behaviour.
 
 ## T — Trip input & validation (E)

@@ -13,22 +13,20 @@ def test_fixture_loader_resolves_relative_to_repo_root_not_cwd(tmp_path, monkeyp
     assert fog["bands"] == ["00-03", "03-06", "06-09", "09-12", "12-24"]
     delay = fx.load_delay_prior()
     assert delay["v"] == 1
-    assert len(fx.load_scenarios()) >= 4
 
 
 def test_fixture_loader_env_override(tmp_path, monkeypatch):
-    scenarios = tmp_path / "scenarios"
-    scenarios.mkdir()
     (tmp_path / "platform-change.json").write_text(
         json.dumps({"stations": [], "alternates": []}), encoding="utf-8"
     )
-    (scenarios / "custom.json").write_text(json.dumps({"id": "custom"}), encoding="utf-8")
+    (tmp_path / "fog-prior.json").write_text(json.dumps({"bands": []}), encoding="utf-8")
+    (tmp_path / "winter-delay-prior.json").write_text(json.dumps({"v": 1}), encoding="utf-8")
     monkeypatch.setenv(fx.ENV_FIXTURES_DIR, str(tmp_path))
 
     assert fx.fixtures_dir() == tmp_path.resolve()
     assert fx.load_platform_fixture()["stations"] == []
-    assert fx.load_scenario("custom")["id"] == "custom"
-    assert [s["id"] for s in fx.load_scenarios()] == ["custom"]
+    assert fx.load_fog_prior()["bands"] == []
+    assert fx.load_delay_prior()["v"] == 1
 
 
 def test_station_lookup_and_typed_params():

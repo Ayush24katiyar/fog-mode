@@ -1,32 +1,34 @@
 """Environment configuration read at call time.
 
-Tests monkeypatch ``os.environ`` between calls, so every helper reads the
-environment fresh instead of caching values at import time.
+Tests and deploy targets change ``os.environ`` between calls, so every helper
+reads the environment fresh instead of caching values at import time.
 """
 
 from __future__ import annotations
 
 import os
 
-DEFAULT_REGION = "ap-south-1"
-DEFAULT_FOG_SEASON = "Dec 1 – Feb 28"
-
 
 def _clean(value: str | None) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def env_name() -> str:
-    """``FOGMODE_ENV`` (prod | demo | dev); defaults to ``dev``."""
-    return _clean(os.environ.get("FOGMODE_ENV")).lower() or "dev"
+def _int_env(name: str, default: int, *, minimum: int = 0) -> int:
+    raw = _clean(os.environ.get(name))
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        return default
+    return max(minimum, value)
 
 
-def table_name() -> str:
-    return _clean(os.environ.get("TABLE_NAME"))
-
-
-def sns_topic_arn() -> str:
-    return _clean(os.environ.get("SNS_TOPIC_ARN"))
+def _float_env(name: str, default: float, *, minimum: float = 0.0) -> float:
+    raw = _clean(os.environ.get(name))
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        return default
+    return max(minimum, value)
 
 
 def allowed_origins() -> list[str]:
@@ -52,57 +54,33 @@ def railradar_key() -> str:
     return _clean(os.environ.get("RAILRADAR_KEY"))
 
 
-def public_web_url() -> str:
-    return _clean(os.environ.get("PUBLIC_WEB_URL"))
+def railradar_monthly_budget() -> int:
+    return _int_env("RAILRADAR_MONTHLY_BUDGET", 450)
 
 
-def aws_region() -> str:
-    return (
-        _clean(os.environ.get("AWS_REGION"))
-        or _clean(os.environ.get("AWS_DEFAULT_REGION"))
-        or DEFAULT_REGION
-    )
+def railradar_per_minute_budget() -> int:
+    return _int_env("RAILRADAR_PER_MINUTE_BUDGET", 25)
 
 
-def railradar_daily_budget() -> int:
-    raw = _clean(os.environ.get("RAILRADAR_DAILY_BUDGET"))
-    try:
-        return max(0, int(raw)) if raw else 80
-    except ValueError:
-        return 80
+def railradar_cache_ttl_sec() -> float:
+    return _float_env("RAILRADAR_CACHE_TTL_SEC", 240.0)
 
 
-def quiet_hours_ist() -> tuple[int, int] | None:
-    """Optional ``QUIET_HOURS_IST`` window (``HH:MM-HH:MM``, IST); empty = disabled.
+def railradar_schedule_ttl_sec() -> float:
+    return _float_env("RAILRADAR_SCHEDULE_TTL_SEC", 86400.0)
 
-    Inside the window non-critical transitions (SAFE -> WATCH) are held while
-    AT_RISK / MISSED escalations bypass it (EDGE-CASES A4).
-    """
-    raw = _clean(os.environ.get("QUIET_HOURS_IST"))
-    if not raw or "-" not in raw:
-        return None
-    start_raw, _, end_raw = raw.partition("-")
-    try:
-        sh, sm = (int(part) for part in start_raw.strip().split(":"))
-        eh, em = (int(part) for part in end_raw.strip().split(":"))
-    except ValueError:
-        return None
-    if not (0 <= sh <= 23 and 0 <= eh <= 23 and 0 <= sm <= 59 and 0 <= em <= 59):
-        return None
-    return sh * 60 + sm, eh * 60 + em
+
+def assess_ttl_sec() -> int:
+    return _int_env("ASSESS_TTL_SEC", 180)
 
 
 __all__ = [
-    "DEFAULT_FOG_SEASON",
-    "DEFAULT_REGION",
     "allowed_origins",
-    "aws_region",
-    "env_name",
+    "assess_ttl_sec",
     "eval_lookahead_min",
-    "public_web_url",
-    "quiet_hours_ist",
-    "railradar_daily_budget",
+    "railradar_cache_ttl_sec",
     "railradar_key",
-    "sns_topic_arn",
-    "table_name",
+    "railradar_monthly_budget",
+    "railradar_per_minute_budget",
+    "railradar_schedule_ttl_sec",
 ]

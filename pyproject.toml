@@ -10,7 +10,6 @@ dependencies = [
     "mangum",
     "pydantic>=2",
     "httpx",
-    "boto3",
 ]
 
 [dependency-groups]
@@ -20,8 +19,7 @@ dev = [
 ]
 
 [tool.uv]
-# The repository is deployed as source (Lambda bundle / containers); there is no
-# Python wheel to build, and `uv sync` must work before the FastAPI app exists.
+# The repository is deployed as source; there is no Python wheel to build.
 package = false
 
 [tool.pytest.ini_options]
