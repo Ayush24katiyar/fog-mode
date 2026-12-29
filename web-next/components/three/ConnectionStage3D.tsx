@@ -24,6 +24,7 @@ const SKY_VERTEX = /* glsl */ `
 const SKY_FRAGMENT = /* glsl */ `
   uniform vec3 uTop;
   uniform vec3 uHorizon;
+  uniform vec3 uGround;
   uniform vec3 uMoonDir;
   uniform vec3 uMoonColor;
   varying vec3 vDir;
@@ -38,74 +39,27 @@ const SKY_FRAGMENT = /* glsl */ `
     vec3 dir = normalize(vDir);
     float up = clamp(dir.y, 0.0, 1.0);
     vec3 col = mix(uHorizon, uTop, sqrt(up));
+    col = mix(col, uGround, smoothstep(0.0, -0.12, dir.y));
 
-    float band = exp(-abs(dir.y) * 13.0);
-    float downTrack = smoothstep(0.1, 1.0, -dir.z) * 0.65 + 0.35;
-    col += vec3(0.34, 0.19, 0.08) * band * downTrack * 0.55;
+    // Warm sodium haze hugging the horizon in every azimuth, a little stronger
+    // down the tracks (-z) so the default view keeps its vanishing glow.
+    float band = exp(-abs(dir.y) * 11.0);
+    float towardTracks = 0.55 + 0.45 * (0.5 - 0.5 * dir.z);
+    col += vec3(0.30, 0.17, 0.075) * band * towardTracks * 0.6;
+
+    // A secondary low city glow around the rest of the horizon.
+    float cityGlow = exp(-abs(dir.y - 0.03) * 22.0) * (1.0 - 0.55 * towardTracks);
+    col += vec3(0.12, 0.15, 0.22) * cityGlow * 0.5;
 
     float m = max(dot(dir, normalize(uMoonDir)), 0.0);
     float d = 1.0 - m;
-    col += uMoonColor * (exp(-320.0 * d) * 1.8 + exp(-34.0 * d) * 0.31);
+    col += uMoonColor * (exp(-320.0 * d) * 1.7 + exp(-34.0 * d) * 0.28);
 
     vec3 cell = floor(dir * 300.0);
     float star = step(0.9962, hash(cell));
     col += vec3(0.74, 0.84, 1.0) * star * 0.78 * smoothstep(0.04, 0.22, dir.y) * smoothstep(0.5, 0.2, length(fract(dir * 300.0) - 0.5)) * 0.55;
 
     gl_FragColor = vec4(col, 1.0);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
-const FOG_VERTEX = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const FOG_FRAGMENT = /* glsl */ `
-  uniform float uTime;
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  uniform float uSeed;
-  uniform float uScale;
-  varying vec2 vUv;
-
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 3; i++) {
-      v += a * noise(p);
-      p = p * 2.03 + vec2(1.7, 9.2);
-      a *= 0.5;
-    }
-    return v;
-  }
-
-  void main() {
-    vec2 p = vec2(vUv.x * uScale + uTime * 0.016 + uSeed, vUv.y * 2.1 - uTime * 0.004);
-    float n = fbm(p);
-    float band = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.58, 1.0, vUv.y));
-    float edge = smoothstep(0.0, 0.2, vUv.x) * (1.0 - smoothstep(0.8, 1.0, vUv.x));
-    float a = smoothstep(0.33, 0.79, n) * band * edge * uOpacity;
-    gl_FragColor = vec4(uColor, a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -254,62 +208,451 @@ const BURST_FRAGMENT = /* glsl */ `
   }
 `;
 
-/* ---------- layout constants ---------- */
+// One draw call for every static warm halo (lamps, lit openings, bridge lights).
+const HALO_VERTEX = /* glsl */ `
+  attribute float aSize;
+  attribute vec3 aColor;
+  attribute float aPhase;
+  uniform float uScale;
+  uniform float uTime;
+  varying vec3 vColor;
+  varying float vFlicker;
+
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mv;
+    float flicker = 0.86 + 0.14 * sin(uTime * 1.25 + aPhase);
+    gl_PointSize = clamp(aSize * flicker * uScale / max(1.0, -mv.z), 1.0, 512.0);
+    vColor = aColor;
+    vFlicker = flicker;
+  }
+`;
+
+const HALO_FRAGMENT = /* glsl */ `
+  uniform sampler2D uMap;
+  varying vec3 vColor;
+  varying float vFlicker;
+
+  void main() {
+    float a = texture2D(uMap, gl_PointCoord).a;
+    gl_FragColor = vec4(vColor, a * vFlicker);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+/* ---------- layout constants (must match tools/blender/build_station.py) ---------- */
 
 const TAU = Math.PI * 2;
 const STATIC_T = 2.0;
 const BURST_LIFE = 1.1;
 const LENS_Y = [5.86, 5.2, 4.54] as const;
-const LAMP_X = [-6.5, -1.0, 4.0] as const;
-const LAMP_SCALE = [4.8, 5.1, 5.4] as const;
-// Tracks sit wide of the island platform so the platform, walk path and slack
-// bar stay readable from the +z camera between the two trains.
 const TRACK_A_Z = -4.8;
 const TRACK_B_Z = 4.8;
-const PLATFORM_HALF_Z = 1.9;
 const SIGNAL_X = 7.0;
 const SIGNAL_Z = 2.65;
 const SIGNAL_LENS_Z = 2.882;
-const BASE_AZIMUTH = 0.38;
-const BASE_ELEVATION = 0.6;
 const WALK_DASHES = 28;
 const DUST_COUNT = 150;
 const BURST_COUNT = 26;
 const X_AXIS = { x: 1, y: 0, z: 0 };
+
+const ORBIT = {
+  yaw: 0.52,
+  elev: 0.56,
+  radiusDesktop: 24.5,
+  radiusPortrait: 29,
+  targetDesktop: [0.4, 2.8, 0.2] as const,
+  targetPortrait: [0.4, 3.2, 0.2] as const,
+  fovDesktop: 32,
+  fovPortrait: 40,
+  elevMin: 0.12,
+  elevMax: 1.25,
+  radiusDesktopMin: 21.5,
+  radiusDesktopMax: 31,
+  radiusPortraitMin: 25,
+  radiusPortraitMax: 35,
+  near: 0.1,
+  far: 140,
+  dragYaw: 0.0065,
+  dragElev: 0.0045,
+  inertiaDamping: 4.2,
+  resetMs: 500,
+  keyYaw: 0.26,
+  keyElev: 0.1,
+  zoomStep: 2.2,
+};
+
+const MODEL_URL = "/models/change-station.glb";
+// Dynamic plane sizes baked into the GLB (see tools/blender/build_station.py):
+//   train destination boards 1.8 x 0.3375 m (512 x 96 canvas), both loco sides + coach 1
+//   station boards 3.2 x 0.66 m (512 x 106), platform boards 1.8 x 0.5 m (360 x 100)
+//   clock dials radius 0.86 m at y = 10.1 (256 x 256 canvas), tower faces +-z
+
+/** Platform lamp bulbs baked into the GLB: [x, bulbY, z, glowSize]. */
+const PLATFORM_LAMPS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [-6.5, 3.44, 0.36, 4.8],
+  [-1.0, 3.44, 0.36, 5.1],
+  [4.0, 3.44, 0.36, 5.4],
+  [8.4, 3.44, 0.36, 4.6],
+];
+
+/** Static warm halo points: [x, y, z, sizeMetres, colourHex, intensity]. */
+const HALO_POINTS: ReadonlyArray<readonly [number, number, number, number, string, number]> = [
+  // platform lamp bulbs (positions baked into the GLB)
+  ...PLATFORM_LAMPS.map(
+    (lamp) => [lamp[0], lamp[1], lamp[2], lamp[3], "#ffb45e", 0.62] as const
+  ),
+  // canopy under-lights
+  [-10.0, 4.3, 0.0, 2.6, "#ffbf78", 0.42],
+  [-8.0, 4.3, 0.0, 2.6, "#ffbf78", 0.42],
+  [-6.0, 4.3, 0.0, 2.6, "#ffbf78", 0.42],
+  [-4.0, 4.3, 0.0, 2.6, "#ffbf78", 0.42],
+  [-2.5, 4.3, 0.0, 2.6, "#ffbf78", 0.42],
+  // tea kiosk
+  [-8.0, 2.5, 1.85, 2.7, "#ffb968", 0.5],
+  [-7.3, 2.8, 2.1, 1.5, "#ffd28c", 0.5],
+  // station platform-side portal, tower boards and south entrance
+  [-0.7, 3.2, 14.3, 3.0, "#ffc070", 0.45],
+  [0.7, 3.2, 14.3, 3.0, "#ffc070", 0.45],
+  [0.0, 2.75, 14.8, 2.4, "#ffbd70", 0.38],
+  [0.0, 8.55, 14.85, 2.8, "#ffbe72", 0.3],
+  [0.0, 8.55, 18.3, 2.8, "#ffbe72", 0.3],
+  [0.0, 3.28, 18.05, 2.4, "#ffbd70", 0.42],
+  [-0.35, 3.95, 19.0, 2.4, "#ffc47a", 0.42],
+  [0.35, 3.95, 19.0, 2.4, "#ffc47a", 0.42],
+  // forecourt lamps
+  [-3.6, 3.55, 22.4, 3.4, "#ffbf74", 0.5],
+  [3.6, 3.55, 22.4, 3.4, "#ffbf74", 0.5],
+  [-10.6, 3.55, 25.2, 2.8, "#ffbf74", 0.42],
+  [10.6, 3.55, 25.2, 2.8, "#ffbf74", 0.42],
+  // footbridge lanterns + link corridor
+  [14.5, 6.82, -7.6, 3.0, "#ffc47c", 0.36],
+  [14.5, 6.82, -4.4, 3.0, "#ffc47c", 0.36],
+  [14.5, 6.82, -1.2, 3.0, "#ffc47c", 0.36],
+  [14.5, 6.82, 2.0, 3.0, "#ffc47c", 0.36],
+  [14.5, 6.82, 5.2, 3.0, "#ffc47c", 0.36],
+  [14.5, 6.82, 8.0, 3.0, "#ffc47c", 0.36],
+  [11.2, 6.92, 10.1, 2.6, "#ffc47c", 0.34],
+  [14.0, 6.92, 10.1, 2.6, "#ffc47c", 0.34],
+  [9.75, 6.92, 12.4, 2.6, "#ffc47c", 0.34],
+  [9.75, 6.92, 15.2, 2.6, "#ffc47c", 0.34],
+  // far platform lamps
+  [-14.5, 3.24, -10.0, 2.8, "#ffc47c", 0.4],
+  [-10.5, 3.24, -10.0, 2.8, "#ffc47c", 0.4],
+  [1.0, 3.24, -10.0, 2.8, "#ffc47c", 0.4],
+  [5.2, 3.24, -10.0, 2.8, "#ffc47c", 0.4],
+  [8.2, 3.24, -10.0, 2.8, "#ffc47c", 0.4],
+  // goods shed dock, water tower, signal cabin
+  [-17.6, 2.72, 10.85, 2.6, "#ffbe72", 0.42],
+  [-21.0, 3.4, 11.35, 2.4, "#ffbe72", 0.36],
+  [-11.8, 9.82, 13.85, 1.9, "#ffbe72", 0.42],
+  [21.15, 1.95, 12.25, 2.3, "#ffbe72", 0.38],
+];
+
+/** Additive warm pools on the floor/deck: [x, y, z, size, colourHex, intensity]. */
+const LIGHT_POOLS: ReadonlyArray<readonly [number, number, number, number, string, number]> = (() => {
+  const list: Array<readonly [number, number, number, number, string, number]> = [];
+  for (const [x, , z] of PLATFORM_LAMPS) list.push([x, 1.036, z, 5.0, "#ffab5c", 0.52]);
+  for (const x of [-10.0, -8.0, -6.0, -4.0, -2.5]) list.push([x, 1.038, 0.0, 4.0, "#ffab5c", 0.34]);
+  list.push([-8.0, 1.04, 2.1, 3.4, "#ffab5c", 0.34]);
+  list.push([0.0, 0.07, 14.0, 4.6, "#ffab5c", 0.36]);
+  list.push([0.0, 0.09, 19.1, 4.0, "#ffab5c", 0.3]);
+  for (const [lx, lz] of [[-3.6, 22.4], [3.6, 22.4], [-10.6, 25.2], [10.6, 25.2]] as const) {
+    list.push([lx, 0.09, lz, 4.2, "#ffab5c", 0.32]);
+  }
+  for (const lz of [-7.6, -4.4, -1.2, 2.0, 5.2, 8.0]) list.push([14.5, 5.24, lz, 2.8, "#ffb568", 0.3]);
+  for (const lx of [-14.5, -10.5, 1.0, 5.2, 8.2]) list.push([lx, 0.93, -10.0, 3.6, "#ffab5c", 0.3]);
+  for (const [lx, lz] of [[-0.3, 22.4], [0.3, 22.4], [-3.9, 22.4], [3.3, 22.4]] as const) {
+    list.push([lx, 0.1, lz, 2.2, "#ffb060", 0.18]);
+  }
+  list.push([-17.6, 0.05, 10.9, 3.8, "#ffab5c", 0.28]);
+  list.push([12.6, 5.23, 10.1, 2.6, "#ffb568", 0.24]);
+  list.push([9.75, 5.23, 14.0, 2.6, "#ffb568", 0.24]);
+  return list;
+})();
+
+function clamp(value: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, value));
+}
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
 
-interface BoxSpec {
-  w: number;
-  h: number;
-  d: number;
-  x: number;
-  y: number;
-  z: number;
-  color: number;
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
+/* ---------- diegetic canvas painting ---------- */
+
+const FALLBACK_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+function fontString(weight: number, size: number, monoCss: string): string {
+  return `${weight} ${Math.round(size)}px ${monoCss}, ${FALLBACK_FONT}`;
+}
+
+function paintTrainSign(canvas: HTMLCanvasElement, trainNo: string, monoCss: string): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#08111f";
+  ctx.fillRect(0, 0, w, h);
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "rgba(255,196,122,0.16)");
+  grad.addColorStop(0.5, "rgba(255,196,122,0.02)");
+  grad.addColorStop(1, "rgba(0,0,0,0.28)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "rgba(217,160,90,0.65)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  const label = trainNo.trim() || "\u2014";
+  let size = 62;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const maxW = w - 70;
+  while (size > 18) {
+    ctx.font = fontString(700, size, monoCss);
+    if (ctx.measureText(label).width <= maxW) break;
+    size -= 2;
+  }
+  ctx.fillStyle = "#ffe4b6";
+  ctx.fillText(label, w / 2, h / 2 + 2);
+}
+
+function paintStationSign(
+  canvas: HTMLCanvasElement,
+  code: string,
+  name: string | null | undefined,
+  monoCss: string
+): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#07101e";
+  ctx.fillRect(0, 0, w, h);
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "rgba(255,190,116,0.12)");
+  grad.addColorStop(1, "rgba(0,0,0,0.3)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "rgba(217,160,90,0.7)";
+  ctx.fillRect(0, 0, w, 4);
+  ctx.fillRect(0, h - 4, w, 4);
+
+  const cleanCode = code.trim().toUpperCase();
+  const cleanName = (name ?? "").trim().toUpperCase();
+  const codeText = cleanCode || (cleanName ? "" : "FOG MODE");
+  const sep = codeText && cleanName ? " \u00b7 " : "";
+
+  let size = 52;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const maxW = w - 56;
+  while (size > 16) {
+    ctx.font = fontString(700, size, monoCss);
+    ctx.font = fontString(500, size * 0.88, monoCss);
+    const cw = ctx.measureText(codeText).width;
+    const sw = ctx.measureText(sep).width;
+    const nw = ctx.measureText(cleanName).width;
+    if (cw + sw + nw <= maxW) break;
+    size -= 2;
+  }
+  ctx.font = fontString(700, size, monoCss);
+  const cw = ctx.measureText(codeText).width;
+  ctx.font = fontString(500, size * 0.88, monoCss);
+  const sw = ctx.measureText(sep).width;
+  const nw = ctx.measureText(cleanName).width;
+  const startX = Math.max(28, (w - (cw + sw + nw)) / 2);
+  const baseY = h / 2 + 3;
+  ctx.fillStyle = "#ffd08a";
+  ctx.font = fontString(700, size, monoCss);
+  ctx.fillText(codeText, startX, baseY);
+  if (sep) {
+    ctx.fillStyle = "#c98d46";
+    ctx.font = fontString(500, size * 0.88, monoCss);
+    ctx.fillText(sep, startX + cw, baseY);
+  }
+  if (cleanName) {
+    ctx.fillStyle = "#eaf0f8";
+    ctx.font = fontString(500, size * 0.88, monoCss);
+    ctx.fillText(cleanName, startX + cw + sw, baseY);
+  }
+}
+
+function paintPlatformSign(
+  canvas: HTMLCanvasElement,
+  platform: string | null,
+  tentative: boolean,
+  monoCss: string
+): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#08111f";
+  ctx.fillRect(0, 0, w, h);
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "rgba(255,196,122,0.14)");
+  grad.addColorStop(1, "rgba(0,0,0,0.26)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "rgba(217,160,90,0.65)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(5, 5, w - 10, h - 10);
+
+  const has = platform != null && String(platform).trim().length > 0;
+  const text = has ? `PF ${String(platform).trim()}` : "PF \u2014";
+  let size = tentative && has ? 46 : 58;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  while (size > 18) {
+    ctx.font = fontString(700, size, monoCss);
+    if (ctx.measureText(text).width <= w - 66) break;
+    size -= 2;
+  }
+  ctx.fillStyle = "#ffe0ad";
+  ctx.fillText(text, w / 2, tentative && has ? h * 0.42 : h / 2 + 2);
+  if (tentative && has) {
+    ctx.font = fontString(600, 17, monoCss);
+    ctx.fillStyle = "#e7b36b";
+    ctx.fillText("TENTATIVE", w / 2, h * 0.79);
+  }
+}
+
+function paintClockFace(
+  canvas: HTMLCanvasElement,
+  hours: number,
+  minutes: number,
+  monoCss: string
+): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const s = canvas.width;
+  const c = s / 2;
+  const r = c - 6;
+  ctx.clearRect(0, 0, s, s);
+  const bg = ctx.createRadialGradient(c, c, r * 0.08, c, c, r);
+  bg.addColorStop(0, "#1a2b44");
+  bg.addColorStop(0.72, "#0e1a2c");
+  bg.addColorStop(1, "#060d18");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, s, s);
+
+  // warm brass rim
+  ctx.strokeStyle = "#c79a5c";
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.arc(c, c, r - 5, 0, TAU);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(255,214,150,0.35)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(c, c, r - 15, 0, TAU);
+  ctx.stroke();
+
+  // ticks
+  for (let i = 0; i < 60; i += 1) {
+    const major = i % 5 === 0;
+    const a = (i / 60) * TAU;
+    const r0 = major ? r * 0.76 : r * 0.84;
+    const r1 = r * 0.9;
+    ctx.strokeStyle = major ? "#f4e6cb" : "rgba(170,190,212,0.72)";
+    ctx.lineWidth = major ? 6 : 2;
+    ctx.beginPath();
+    ctx.moveTo(c + Math.sin(a) * r0, c - Math.cos(a) * r0);
+    ctx.lineTo(c + Math.sin(a) * r1, c - Math.cos(a) * r1);
+    ctx.stroke();
+  }
+  // numerals at cardinal points
+  ctx.fillStyle = "#f0dfc0";
+  ctx.font = fontString(600, 30, monoCss);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const numR = r * 0.62;
+  ctx.fillText("12", c, c - numR);
+  ctx.fillText("3", c + numR, c + 1);
+  ctx.fillText("6", c, c + numR + 1);
+  ctx.fillText("9", c - numR, c + 1);
+
+  const hourAngle = (((hours % 12) + minutes / 60) / 12) * TAU;
+  const minAngle = (minutes / 60) * TAU;
+
+  const hand = (angle: number, length: number, width: number, color: string) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(c - Math.sin(angle) * length * 0.14, c + Math.cos(angle) * length * 0.14);
+    ctx.lineTo(c + Math.sin(angle) * length, c - Math.cos(angle) * length);
+    ctx.stroke();
+  };
+  hand(hourAngle, r * 0.44, 11, "#ffe9c4");
+  hand(minAngle, r * 0.68, 7, "#ffd08a");
+  // tail counterweights
+  hand(hourAngle + Math.PI, r * 0.12, 8, "rgba(255,233,196,0.8)");
+  hand(minAngle + Math.PI, r * 0.16, 5, "rgba(255,208,138,0.8)");
+
+  ctx.fillStyle = "#d9a45a";
+  ctx.beginPath();
+  ctx.arc(c, c, 10, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = "#0b1420";
+  ctx.beginPath();
+  ctx.arc(c, c, 4, 0, TAU);
+  ctx.fill();
+}
+
+/* ---------- component ---------- */
+
 /**
- * "Change Station" 3D diorama for the trip page: a small architectural model
- * of the change station (island platform, two tracks, leg 1 arriving, leg 2
- * waiting or pulling away, the walk between them, the slack bar and the signal
- * gantry that carries the verdict). `three` is imported lazily at runtime; the
- * inline SVG fallback stays visible underneath and when WebGL is unavailable.
+ * "Change Station" 3D night-railway diorama for the trip page. The world
+ * (island platform, canopy, station building with clock tower, footbridge,
+ * four tracks, catenary, parked rake, trees and skyline, plus both trains) is
+ * authored in Blender (tools/blender/build_station.py) and loaded as a GLB;
+ * three.js adds sky, fog, dust, signal lenses, slack bar, walk path and the
+ * diegetic CanvasTexture signs/clock. Full 360 cursor/touch orbit with inertia.
  */
 export function ConnectionStage3D(props: StageInput) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const tagRefs = useRef<Array<HTMLSpanElement | null>>([null, null, null, null, null]);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const apiRef = useRef<{ zoomIn: () => void; zoomOut: () => void; reset: () => void } | null>(null);
   const inputRef = useRef<StageInput>(props);
   inputRef.current = props;
   const repaintRef = useRef<(() => void) | null>(null);
 
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [dragged, setDragged] = useState(false);
+  const [interacted, setInteracted] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [coarse, setCoarse] = useState(false);
+  const [zoomBounds, setZoomBounds] = useState({ canIn: true, canOut: true });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(pointer: coarse)");
+    const sync = () => setCoarse(mq.matches);
+    sync();
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", sync);
+      return () => mq.removeEventListener("change", sync);
+    }
+  }, []);
 
   // Reduced motion renders a single frame; repaint it whenever the data changes.
   useEffect(() => {
@@ -318,7 +661,8 @@ export function ConnectionStage3D(props: StageInput) {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const wrapper = wrapRef.current;
+    if (!canvas || !wrapper) return;
 
     let disposed = false;
     let cleanup = () => {};
@@ -333,8 +677,11 @@ export function ConnectionStage3D(props: StageInput) {
       if (disposed) return;
       void (async () => {
         let THREE: typeof import("three");
+        let GLTFLoaderCtor: typeof import("three/examples/jsm/loaders/GLTFLoader.js").GLTFLoader;
         try {
           THREE = await import("three");
+          const loaderModule = await import("three/examples/jsm/loaders/GLTFLoader.js");
+          GLTFLoaderCtor = loaderModule.GLTFLoader;
         } catch {
           fail();
           return;
@@ -355,39 +702,59 @@ export function ConnectionStage3D(props: StageInput) {
           return;
         }
 
+        // ------------------------------------------------------------ state
+        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+        const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+        const canParallax = !reducedMotion && finePointer && !coarsePointer;
+
+        const textures: Three.Texture[] = [];
+        const shared: Record<string, Three.BufferGeometry> = {};
+        const listened: Array<{
+          target: EventTarget;
+          type: string;
+          fn: EventListener;
+          opts?: AddEventListenerOptions | boolean;
+        }> = [];
+
+        const listen = (
+          target: EventTarget,
+          type: string,
+          fn: EventListener,
+          opts?: AddEventListenerOptions | boolean
+        ) => {
+          target.addEventListener(type, fn, opts);
+          listened.push({ target, type, fn, opts });
+        };
+
+        let cleanupScene: () => void = () => {};
+
         try {
           renderer.toneMapping = THREE.ACESFilmicToneMapping;
-          renderer.toneMappingExposure = 1.12;
+          renderer.toneMappingExposure = 1.22;
           renderer.outputColorSpace = THREE.SRGBColorSpace;
           renderer.setClearColor(0x070d18, 1);
 
-          const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-          const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
-          const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-          const canParallax = !reducedMotion && finePointer && !coarsePointer;
-          const canDrag = !reducedMotion && finePointer && !coarsePointer;
-
           const scene = new THREE.Scene();
           scene.background = new THREE.Color(0x070d18);
-          scene.fog = new THREE.FogExp2(0x0b1728, 0.02);
+          scene.fog = new THREE.FogExp2(0x0b1728, 0.0115);
 
-          const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 120);
+          const camera = new THREE.PerspectiveCamera(ORBIT.fovDesktop, 1, ORBIT.near, ORBIT.far);
 
-          /* ---------- shared geometries + runtime glow texture ---------- */
+          /* ---------- shared geometries ---------- */
 
           const beamGeometry = new THREE.ConeGeometry(1, 1, 20, 1, true);
           beamGeometry.translate(0, -0.5, 0);
           beamGeometry.rotateX(-Math.PI / 2);
 
-          const shared = {
-            box: new THREE.BoxGeometry(1, 1, 1),
-            plane: new THREE.PlaneGeometry(1, 1),
-            bulb: new THREE.SphereGeometry(1, 12, 9),
-            disc: new THREE.CircleGeometry(1, 28),
-            beam: beamGeometry,
-          };
+          shared.box = new THREE.BoxGeometry(1, 1, 1);
+          shared.plane = new THREE.PlaneGeometry(1, 1);
+          shared.bulb = new THREE.SphereGeometry(1, 12, 9);
+          shared.disc = new THREE.CircleGeometry(1, 28);
+          shared.beam = beamGeometry;
 
-          const textures: Three.Texture[] = [];
+          /* ---------- runtime textures (each created once) ---------- */
+
           const makeGlowTexture = (): Three.Texture => {
             const size = 128;
             const holder = document.createElement("canvas");
@@ -414,37 +781,273 @@ export function ConnectionStage3D(props: StageInput) {
           const glowTexture = makeGlowTexture();
           textures.push(glowTexture);
 
-          const dummy = new THREE.Object3D();
-          const tmpColor = new THREE.Color();
-
-          const makeGlowSprite = (color: string | number, opacity: number) => {
-            const material = new THREE.SpriteMaterial({
-              map: glowTexture,
-              color: new THREE.Color(color),
-              transparent: true,
-              opacity,
-              depthWrite: false,
-              blending: THREE.AdditiveBlending,
-              toneMapped: false,
-            });
-            return new THREE.Sprite(material);
-          };
-
-          const buildInstanced = (specs: BoxSpec[], material: Three.Material) => {
-            const mesh = new THREE.InstancedMesh(shared.box, material, specs.length);
-            for (let i = 0; i < specs.length; i += 1) {
-              const s = specs[i];
-              dummy.position.set(s.x, s.y, s.z);
-              dummy.rotation.set(0, 0, 0);
-              dummy.scale.set(s.w, s.h, s.d);
-              dummy.updateMatrix();
-              mesh.setMatrixAt(i, dummy.matrix);
-              mesh.setColorAt(i, tmpColor.setHex(s.color));
+          const makeFogTexture = (): Three.Texture => {
+            const size = 256;
+            const holder = document.createElement("canvas");
+            holder.width = size;
+            holder.height = size;
+            const ctx = holder.getContext("2d");
+            if (ctx) {
+              const img = ctx.createImageData(size, size);
+              const rnd = mulberry32(99173);
+              const grid = 16;
+              const lattice: number[] = [];
+              for (let i = 0; i < (grid + 1) * (grid + 1); i += 1) lattice.push(rnd());
+              const edge = (v: number) => {
+                const f = Math.floor(v);
+                const t = v - f;
+                const s = t * t * (3 - 2 * t);
+                return s;
+              };
+              const sample = (x: number, y: number) => {
+                const gx = (x % grid) / grid * grid;
+                const gy = (y % grid) / grid * grid;
+                const x0 = Math.floor(gx) % grid;
+                const y0 = Math.floor(gy) % grid;
+                const x1 = (x0 + 1) % grid;
+                const y1 = (y0 + 1) % grid;
+                const fx = edge(gx - Math.floor(gx));
+                const fy = edge(gy - Math.floor(gy));
+                const a = lattice[y0 * (grid + 1) + x0];
+                const b = lattice[y0 * (grid + 1) + x1];
+                const c = lattice[y1 * (grid + 1) + x0];
+                const d = lattice[y1 * (grid + 1) + x1];
+                return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+              };
+              for (let py = 0; py < size; py += 1) {
+                for (let px = 0; px < size; px += 1) {
+                  const nx = (px / size) * grid;
+                  const ny = (py / size) * grid;
+                  const n =
+                    sample(nx, ny) * 0.55 +
+                    sample(nx * 2, ny * 2) * 0.28 +
+                    sample(nx * 4, ny * 4) * 0.17;
+                  const u = px / (size - 1);
+                  const v = py / (size - 1);
+                  const edgeFade =
+                    smoothstep(0, 0.2, u) *
+                    smoothstep(0, 0.2, 1 - u) *
+                    smoothstep(0, 0.3, v) *
+                    smoothstep(0, 0.3, 1 - v);
+                  const alpha = smoothstep(0.32, 0.82, n) * edgeFade;
+                  const idx = (py * size + px) * 4;
+                  img.data[idx] = 255;
+                  img.data[idx + 1] = 255;
+                  img.data[idx + 2] = 255;
+                  img.data[idx + 3] = Math.round(alpha * 255);
+                }
+              }
+              ctx.putImageData(img, 0, 0);
             }
-            mesh.instanceMatrix.needsUpdate = true;
-            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-            return mesh;
+            const texture = new THREE.CanvasTexture(holder);
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.ClampToEdgeWrapping;
+            texture.colorSpace = THREE.SRGBColorSpace;
+            texture.needsUpdate = true;
+            return texture;
           };
+          const fogTexture = makeFogTexture();
+          textures.push(fogTexture);
+
+          const makeGroundTexture = (): Three.Texture => {
+            const size = 512;
+            const holder = document.createElement("canvas");
+            holder.width = size;
+            holder.height = size;
+            const ctx = holder.getContext("2d");
+            if (ctx) {
+              ctx.fillStyle = "#1a2434";
+              ctx.fillRect(0, 0, size, size);
+              const rnd = mulberry32(4242);
+              const blob = (
+                x: number,
+                y: number,
+                r: number,
+                color: string,
+                alpha: number
+              ) => {
+                for (const ox of [-size, 0, size]) {
+                  for (const oy of [-size, 0, size]) {
+                    const cx = x + ox;
+                    const cy = y + oy;
+                    if (cx + r < 0 || cx - r > size || cy + r < 0 || cy - r > size) continue;
+                    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+                    g.addColorStop(0, color);
+                    g.addColorStop(1, "rgba(0,0,0,0)");
+                    ctx.globalAlpha = alpha;
+                    ctx.fillStyle = g;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, r, 0, TAU);
+                    ctx.fill();
+                  }
+                }
+                ctx.globalAlpha = 1;
+              };
+              for (let i = 0; i < 70; i += 1) {
+                const warm = rnd() < 0.25;
+                blob(
+                  rnd() * size,
+                  rnd() * size,
+                  18 + rnd() * 70,
+                  warm ? "rgba(84,68,48,0.55)" : rnd() < 0.5 ? "rgba(10,15,24,0.6)" : "rgba(44,58,78,0.45)",
+                  0.16 + rnd() * 0.2
+                );
+              }
+              // speckled ballast / grit
+              for (let i = 0; i < 3600; i += 1) {
+                const x = rnd() * size;
+                const y = rnd() * size;
+                const light = rnd();
+                ctx.fillStyle =
+                  light > 0.72
+                    ? "rgba(120,138,160,0.32)"
+                    : light > 0.4
+                      ? "rgba(34,46,64,0.55)"
+                      : "rgba(8,12,20,0.55)";
+                const s = 1 + Math.floor(rnd() * 2);
+                ctx.fillRect(x, y, s, s);
+              }
+              // wet patches with a faint highlight
+              for (let i = 0; i < 9; i += 1) {
+                const x = rnd() * size;
+                const y = rnd() * size;
+                const rx = 26 + rnd() * 48;
+                const ry = 12 + rnd() * 26;
+                blob(x, y, Math.max(rx, ry), "rgba(8,13,22,0.74)", 0.45);
+                ctx.globalAlpha = 0.16;
+                ctx.fillStyle = "#7fa0c8";
+                ctx.beginPath();
+                ctx.ellipse(x, y - ry * 0.25, rx * 0.55, ry * 0.2, 0, 0, TAU);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+              }
+            }
+            const texture = new THREE.CanvasTexture(holder);
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.repeat.set(18, 18);
+            texture.colorSpace = THREE.SRGBColorSpace;
+            texture.needsUpdate = true;
+            return texture;
+          };
+          const groundTexture = makeGroundTexture();
+          groundTexture.flipY = false;
+          groundTexture.needsUpdate = true;
+          textures.push(groundTexture);
+
+          /* ---------- sign + clock canvases ---------- */
+
+          const monoCss =
+            getComputedStyle(wrapper).getPropertyValue("--font-mono").trim() || FALLBACK_FONT;
+          const makeCanvas = (w: number, h: number) => {
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            return c;
+          };
+          const texFromCanvas = (c: HTMLCanvasElement) => {
+            const t = new THREE.CanvasTexture(c);
+            // GLB UVs follow glTF (top-left origin), so keep the canvas unflipped in V.
+            t.flipY = false;
+            t.colorSpace = THREE.SRGBColorSpace;
+            t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+            t.needsUpdate = true;
+            return t;
+          };
+          const stationCanvas = makeCanvas(512, 106);
+          const platformCanvas = makeCanvas(360, 100);
+          const trainACanvas = makeCanvas(512, 96);
+          const trainBCanvas = makeCanvas(512, 96);
+          const clockCanvas = makeCanvas(256, 256);
+
+          const stationTex = texFromCanvas(stationCanvas);
+          const platformTex = texFromCanvas(platformCanvas);
+          const trainATex = texFromCanvas(trainACanvas);
+          const trainBTex = texFromCanvas(trainBCanvas);
+          const clockTex = texFromCanvas(clockCanvas);
+          textures.push(stationTex, platformTex, trainATex, trainBTex, clockTex);
+
+          const signMaterial = (map: Three.Texture) =>
+            new THREE.MeshBasicMaterial({ map, toneMapped: false, fog: false });
+          const stationMat = signMaterial(stationTex);
+          const platformMat = signMaterial(platformTex);
+          const trainAMat = signMaterial(trainATex);
+          const trainBMat = signMaterial(trainBTex);
+          const clockMat = signMaterial(clockTex);
+
+          // IST clock + signage painters. Per frame this only compares a reference
+          // (signs) and a minute bucket (clock); Intl/canvas work happens on change.
+          const clockFormatter = new Intl.DateTimeFormat("en-IN", {
+            timeZone: "Asia/Kolkata",
+            hourCycle: "h23",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          const readIst = (): { hour: number; minute: number; key: number } => {
+            const parts = clockFormatter.formatToParts(new Date());
+            let hour = 0;
+            let minute = 0;
+            for (const p of parts) {
+              if (p.type === "hour") hour = Number(p.value) % 24;
+              else if (p.type === "minute") minute = Number(p.value);
+            }
+            return { hour, minute, key: hour * 60 + minute };
+          };
+          let clockKey = -1;
+          let lastMinuteBucket = -1;
+          let signKey = "";
+          let lastSignInput: StageInput | null = null;
+          const refreshSigns = () => {
+            const input = inputRef.current;
+            if (input === lastSignInput) return;
+            lastSignInput = input;
+            const key = [
+              input.stationCode,
+              input.stationName ?? "",
+              input.changePlatform ?? "",
+              input.changePlatformTentative ? "1" : "0",
+              input.loading ? "L" : "",
+              input.leg1TrainNo,
+              input.leg2TrainNo,
+            ].join("|");
+            if (key === signKey) return;
+            signKey = key;
+            paintStationSign(stationCanvas, input.loading ? "" : input.stationCode, input.stationName, monoCss);
+            stationTex.needsUpdate = true;
+            paintPlatformSign(
+              platformCanvas,
+              input.loading ? null : input.changePlatform,
+              input.changePlatformTentative,
+              monoCss
+            );
+            platformTex.needsUpdate = true;
+            paintTrainSign(trainACanvas, input.leg1TrainNo, monoCss);
+            trainATex.needsUpdate = true;
+            paintTrainSign(trainBCanvas, input.leg2TrainNo, monoCss);
+            trainBTex.needsUpdate = true;
+          };
+          const refreshClock = (): boolean => {
+            // IST is UTC+5:30, so its minute flips on the same UTC minute bucket.
+            const bucket = Math.floor(Date.now() / 60000);
+            if (bucket === lastMinuteBucket) return false;
+            lastMinuteBucket = bucket;
+            const now = readIst();
+            if (now.key === clockKey) return false;
+            clockKey = now.key;
+            paintClockFace(clockCanvas, now.hour, now.minute, monoCss);
+            clockTex.needsUpdate = true;
+            return true;
+          };
+          const redrawAllLabels = () => {
+            signKey = "";
+            lastSignInput = null;
+            clockKey = -1;
+            lastMinuteBucket = -1;
+            refreshSigns();
+            refreshClock();
+          };
+          refreshSigns();
+          refreshClock();
 
           /* ---------- sky + fog + lights ---------- */
 
@@ -456,185 +1059,253 @@ export function ConnectionStage3D(props: StageInput) {
             uniforms: {
               uTop: { value: new THREE.Color("#040912") },
               uHorizon: { value: new THREE.Color("#132a44") },
+              uGround: { value: new THREE.Color("#070f1b") },
               uMoonDir: { value: new THREE.Vector3(0.38, 0.42, -0.82).normalize() },
               uMoonColor: { value: new THREE.Color("#cfe3ff") },
             },
             vertexShader: SKY_VERTEX,
             fragmentShader: SKY_FRAGMENT,
           });
-          const sky = new THREE.Mesh(new THREE.SphereGeometry(80, 32, 20), skyMaterial);
+          const sky = new THREE.Mesh(new THREE.SphereGeometry(112, 32, 20), skyMaterial);
           sky.renderOrder = -10;
           scene.add(sky);
 
-          scene.add(new THREE.HemisphereLight(0x7da2d4, 0x0a1018, 0.7));
-          const keyLight = new THREE.DirectionalLight(0x9dbbe6, 0.9);
+          scene.add(new THREE.HemisphereLight(0x8fb0dc, 0x0b1018, 1.0));
+          const keyLight = new THREE.DirectionalLight(0xa9c4ea, 1.3);
           keyLight.position.set(-8, 12, 6);
           scene.add(keyLight);
 
-          /* ---------- static architecture (one instanced draw) ---------- */
+          /* ---------- GLB world + trains ---------- */
 
-          const staticSpecs: BoxSpec[] = [];
-          const addStatic = (
-            w: number,
-            h: number,
-            d: number,
+          const gltf = await new GLTFLoaderCtor().loadAsync(MODEL_URL);
+          if (disposed) {
+            gltf.scene.traverse((object) => {
+              const mesh = object as Three.Mesh;
+              if (mesh.geometry) mesh.geometry.dispose();
+              const mat = mesh.material as Three.Material | Three.Material[] | undefined;
+              if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+              else mat?.dispose();
+            });
+            renderer.dispose();
+            return;
+          }
+          const world = gltf.scene;
+          scene.add(world);
+
+          const replaceMaterial = (mesh: Three.Mesh, replacement: Three.Material) => {
+            if (mesh.material === replacement) return;
+            const old = mesh.material as Three.Material | Three.Material[];
+            mesh.material = replacement;
+            if (Array.isArray(old)) old.forEach((m) => m.dispose());
+            else old?.dispose();
+          };
+
+          world.traverse((object) => {
+            const mesh = object as Three.Mesh;
+            if (!mesh.isMesh) return;
+            mesh.frustumCulled = true;
+            const material = mesh.material as Three.Material | undefined;
+            const name = material?.name ?? "";
+            const gname = mesh.geometry?.name ?? "";
+            const meshName = mesh.name;
+            if (name === "mat_ground" || gname === "mat_ground" || meshName === "Env_Ground") {
+              const groundMat = material as Three.MeshStandardMaterial;
+              if (groundMat) {
+                groundMat.map = groundTexture;
+                groundMat.color.set(0xffffff);
+                groundMat.roughness = 0.72;
+                groundMat.metalness = 0.12;
+                groundMat.needsUpdate = true;
+              }
+            } else if (name === "dyn_sign_station") {
+              replaceMaterial(mesh, stationMat);
+              mesh.renderOrder = 2;
+            } else if (name === "dyn_sign_platform") {
+              replaceMaterial(mesh, platformMat);
+              mesh.renderOrder = 2;
+            } else if (name === "dyn_clock") {
+              replaceMaterial(mesh, clockMat);
+              mesh.renderOrder = 2;
+            } else if (name === "dyn_sign_train_a") {
+              replaceMaterial(mesh, trainAMat);
+              mesh.renderOrder = 2;
+            } else if (name === "dyn_sign_train_b") {
+              replaceMaterial(mesh, trainBMat);
+              mesh.renderOrder = 2;
+            } else if (material && (material as Three.MeshStandardMaterial).isMeshStandardMaterial) {
+              const std = material as Three.MeshStandardMaterial;
+              // Slight warm lift on metals / rails so the night model stays readable.
+              if (name === "mat_rail") {
+                std.roughness = 0.3;
+                std.metalness = 0.8;
+              }
+            }
+          });
+
+          const trainA = world.getObjectByName("Train_A");
+          const trainB = world.getObjectByName("Train_B");
+          if (!trainA || !trainB) {
+            throw new Error("GLB missing Train_A / Train_B nodes");
+          }
+          const tailLampB = trainB.getObjectByName("TailLamp_B") as Three.Mesh | undefined;
+
+          // static nodes never move: freeze their matrices after the first update
+          world.updateMatrixWorld(true);
+          world.traverse((object) => {
+            if (object === world || object === trainA || object === trainB) return;
+            if (object.parent === trainA || object.parent === trainB) {
+              object.matrixAutoUpdate = false;
+              object.updateMatrix();
+            } else if (object.parent === world) {
+              object.matrixAutoUpdate = false;
+              object.updateMatrix();
+            }
+          });
+
+          const initTargets = deriveStageTargets(inputRef.current);
+          const TRAIN_Y = 0.24;
+          trainA.position.set(initTargets.aNose, TRAIN_Y, TRACK_A_Z);
+          trainB.position.set(initTargets.bNose, TRAIN_Y, TRACK_B_Z);
+
+          /* ---------- static warm halos (one Points draw) ---------- */
+
+          const haloPositions: number[] = [];
+          const haloColors: number[] = [];
+          const haloSizes: number[] = [];
+          const haloPhases: number[] = [];
+          const haloColor = new THREE.Color();
+          const addHalo = (
             x: number,
             y: number,
             z: number,
-            color: number
+            size: number,
+            color: string,
+            intensity: number
           ) => {
-            staticSpecs.push({ w, h, d, x, y, z, color });
+            haloPositions.push(x, y, z);
+            haloColor.set(color).multiplyScalar(intensity);
+            haloColors.push(haloColor.r, haloColor.g, haloColor.b);
+            haloSizes.push(size);
+            haloPhases.push((haloPositions.length / 3) * 1.7);
           };
-
-          // Base slab (top at y = 0), ballast inset, two track beds.
-          addStatic(34, 0.7, 13.2, 0, -0.35, 0, 0x0b1422);
-          addStatic(32.4, 0.1, 12.6, 0, -0.01, 0, 0x0e1622);
-          addStatic(32.4, 0.06, 2.9, 0, 0.05, TRACK_A_Z, 0x131d2b);
-          addStatic(32.4, 0.06, 2.9, 0, 0.05, TRACK_B_Z, 0x131d2b);
-
-          // Island platform x in [-9, 8], top at y = 1.0.
-          addStatic(17, 1.0, PLATFORM_HALF_Z * 2, -0.5, 0.5, 0, 0x223246);
-          addStatic(16.6, 0.02, 0.24, -0.5, 1.01, 0, 0x3a5372);
-
-          // Two benches.
-          for (const bx of [-2.9, 2.1]) {
-            const bz = -1.05;
-            addStatic(1.3, 0.08, 0.4, bx, 1.44, bz, 0x1e2f45);
-            addStatic(1.3, 0.38, 0.06, bx, 1.66, bz - 0.18, 0x1e2f45);
-            addStatic(0.08, 0.42, 0.34, bx - 0.5, 1.21, bz, 0x0a121e);
-            addStatic(0.08, 0.42, 0.34, bx + 0.5, 1.21, bz, 0x0a121e);
+          for (let i = 0; i < HALO_POINTS.length; i += 1) {
+            const p = HALO_POINTS[i];
+            addHalo(p[0], p[1], p[2], p[3], p[4], p[5]);
           }
-
-          // Lamp posts (bulbs + glow sprites + light pools are added below).
-          for (const lx of LAMP_X) {
-            addStatic(0.08, 2.55, 0.08, lx, 2.275, 0, 0x0a121e);
-            addStatic(0.07, 0.07, 0.42, lx, 3.58, 0.19, 0x0a121e);
-          }
-
-          // Station name-board totem.
-          addStatic(0.07, 1.7, 0.07, -4.75, 1.85, 0.4, 0x0a121e);
-          addStatic(0.07, 1.7, 0.07, -3.65, 1.85, 0.4, 0x0a121e);
-          addStatic(1.36, 0.56, 0.09, -4.2, 2.38, 0.42, 0x16263a);
-
-          // Signal gantry: post, base, top arm, head housing and visors.
-          addStatic(0.28, 6.2, 0.28, SIGNAL_X, 3.1, SIGNAL_Z, 0x0c1420);
-          addStatic(0.7, 0.25, 0.7, SIGNAL_X, 0.125, SIGNAL_Z, 0x0a121e);
-          addStatic(2.2, 0.14, 0.16, 6.0, 6.27, SIGNAL_Z, 0x0c1420);
-          addStatic(0.86, 2.0, 0.42, SIGNAL_X, 5.2, SIGNAL_Z, 0x05090f);
-          for (const ly of LENS_Y) {
-            addStatic(0.58, 0.06, 0.26, SIGNAL_X, ly + 0.27, SIGNAL_Z + 0.28, 0x05090f);
-          }
-
-          const architecture = buildInstanced(
-            staticSpecs,
-            new THREE.MeshLambertMaterial({ color: 0xffffff })
-          );
-          scene.add(architecture);
-
-          /* ---------- sleepers, rails, platform edge strips ---------- */
-
-          const SLEEPERS_PER_TRACK = 39;
-          const sleeperMaterial = new THREE.MeshLambertMaterial({ color: 0x1c2635 });
-          const sleepers = new THREE.InstancedMesh(
-            shared.box,
-            sleeperMaterial,
-            SLEEPERS_PER_TRACK * 2
-          );
-          let sleeperIndex = 0;
-          for (const trackZ of [TRACK_A_Z, TRACK_B_Z]) {
-            for (let i = 0; i < SLEEPERS_PER_TRACK; i += 1) {
-              dummy.position.set(-16.5 + i * 0.86, 0.09, trackZ);
-              dummy.rotation.set(0, 0, 0);
-              dummy.scale.set(0.24, 0.12, 2.4);
-              dummy.updateMatrix();
-              sleepers.setMatrixAt(sleeperIndex, dummy.matrix);
-              sleeperIndex += 1;
-            }
-          }
-          sleepers.instanceMatrix.needsUpdate = true;
-          scene.add(sleepers);
-
-          const railMaterial = new THREE.MeshStandardMaterial({
-            color: 0x9db1c6,
-            metalness: 0.92,
-            roughness: 0.24,
-            emissive: 0xffb45e,
-            emissiveIntensity: 0.18,
+          const haloGeometry = new THREE.BufferGeometry();
+          haloGeometry.setAttribute("position", new THREE.Float32BufferAttribute(haloPositions, 3));
+          haloGeometry.setAttribute("aColor", new THREE.Float32BufferAttribute(haloColors, 3));
+          haloGeometry.setAttribute("aSize", new THREE.Float32BufferAttribute(haloSizes, 1));
+          haloGeometry.setAttribute("aPhase", new THREE.Float32BufferAttribute(haloPhases, 1));
+          const haloMaterial = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            toneMapped: false,
+            uniforms: {
+              uMap: { value: glowTexture },
+              uScale: { value: 1 },
+              uTime: { value: 0 },
+            },
+            vertexShader: HALO_VERTEX,
+            fragmentShader: HALO_FRAGMENT,
           });
-          const rails = new THREE.InstancedMesh(shared.box, railMaterial, 4);
-          const railZ = [
-            TRACK_A_Z - 0.72,
-            TRACK_A_Z + 0.72,
-            TRACK_B_Z - 0.72,
-            TRACK_B_Z + 0.72,
-          ];
-          railZ.forEach((z, i) => {
-            dummy.position.set(0, 0.17, z);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(32.9, 0.14, 0.09);
-            dummy.updateMatrix();
-            rails.setMatrixAt(i, dummy.matrix);
-          });
-          rails.instanceMatrix.needsUpdate = true;
-          scene.add(rails);
+          const halos = new THREE.Points(haloGeometry, haloMaterial);
+          halos.frustumCulled = false;
+          halos.renderOrder = 2;
+          scene.add(halos);
 
-          const edgeMaterial = new THREE.MeshLambertMaterial({
-            color: 0xd9a54a,
-            emissive: 0xd9a54a,
-            emissiveIntensity: 0.55,
-          });
-          const edgeStrips = new THREE.InstancedMesh(shared.box, edgeMaterial, 2);
-          [-(PLATFORM_HALF_Z - 0.08), PLATFORM_HALF_Z - 0.08].forEach((z, i) => {
-            dummy.position.set(-0.5, 1.015, z);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(16.8, 0.03, 0.1);
-            dummy.updateMatrix();
-            edgeStrips.setMatrixAt(i, dummy.matrix);
-          });
-          edgeStrips.instanceMatrix.needsUpdate = true;
-          scene.add(edgeStrips);
+          /* ---------- additive light pools (one InstancedMesh draw) ---------- */
 
-          /* ---------- platform lamps ---------- */
-
-          const bulbs = new THREE.InstancedMesh(
-            shared.bulb,
-            new THREE.MeshBasicMaterial({ color: 0xffe0ad, toneMapped: false }),
-            LAMP_X.length
-          );
-          LAMP_X.forEach((lx, i) => {
-            dummy.position.set(lx, 3.45, 0.36);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(0.17, 0.17, 0.17);
-            dummy.updateMatrix();
-            bulbs.setMatrixAt(i, dummy.matrix);
-          });
-          bulbs.instanceMatrix.needsUpdate = true;
-          scene.add(bulbs);
-
+          const poolGeometry = new THREE.PlaneGeometry(1, 1);
+          poolGeometry.rotateX(-Math.PI / 2);
           const poolMaterial = new THREE.MeshBasicMaterial({
             map: glowTexture,
-            color: new THREE.Color("#ffb45e"),
             transparent: true,
-            opacity: 0.3,
+            opacity: 0.62,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
             toneMapped: false,
           });
-          const lampSprites: Three.Sprite[] = [];
-          LAMP_X.forEach((lx, i) => {
-            const pool = new THREE.Mesh(shared.plane, poolMaterial);
-            pool.rotation.x = -Math.PI / 2;
-            pool.position.set(lx, 1.03, 0.36);
-            pool.scale.set(4.4, 4.4, 1);
-            pool.renderOrder = 1;
-            scene.add(pool);
+          const pools = new THREE.InstancedMesh(poolGeometry, poolMaterial, LIGHT_POOLS.length);
+          pools.renderOrder = 1;
+          const poolDummy = new THREE.Object3D();
+          for (let i = 0; i < LIGHT_POOLS.length; i += 1) {
+            const p = LIGHT_POOLS[i];
+            poolDummy.position.set(p[0], p[1], p[2]);
+            poolDummy.rotation.set(0, 0, 0);
+            poolDummy.scale.set(p[3], 1, p[3]);
+            poolDummy.updateMatrix();
+            pools.setMatrixAt(i, poolDummy.matrix);
+            haloColor.set(p[4]).multiplyScalar(p[5]);
+            pools.setColorAt(i, haloColor);
+          }
+          pools.instanceMatrix.needsUpdate = true;
+          if (pools.instanceColor) pools.instanceColor.needsUpdate = true;
+          pools.frustumCulled = false;
+          scene.add(pools);
 
-            const glow = makeGlowSprite("#ffb45e", 0.62);
-            glow.position.set(lx, 3.45, 0.42);
-            glow.scale.set(LAMP_SCALE[i], LAMP_SCALE[i], 1);
-            scene.add(glow);
-            lampSprites.push(glow);
+          /* ---------- ring of mist planes (full 360, replaces the old 2 planes) ---------- */
+
+          const FOG_SEGMENTS = 5;
+          const fogRadius = 41;
+          const fogMaterial = new THREE.MeshBasicMaterial({
+            map: fogTexture,
+            color: new THREE.Color("#93b2d6"),
+            transparent: true,
+            opacity: initTargets.fogOpacity,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            toneMapped: false,
+            fog: false,
           });
+          for (let i = 0; i < FOG_SEGMENTS; i += 1) {
+            const angle = (i / FOG_SEGMENTS) * TAU;
+            const width = 2 * fogRadius * Math.tan(Math.PI / FOG_SEGMENTS) + 3;
+            const plane = new THREE.Mesh(shared.plane as Three.BufferGeometry, fogMaterial);
+            plane.scale.set(width, 12, 1);
+            plane.position.set(Math.sin(angle) * fogRadius, 6.2, Math.cos(angle) * fogRadius);
+            plane.lookAt(0, 5.6, 0);
+            plane.renderOrder = 1;
+            scene.add(plane);
+          }
+
+          /* ---------- dust (cylinder around the orbit target, 360 degrees) ---------- */
+
+          const dustPositions = new Float32Array(DUST_COUNT * 3);
+          const dustScales = new Float32Array(DUST_COUNT);
+          const dustPhases = new Float32Array(DUST_COUNT);
+          for (let i = 0; i < DUST_COUNT; i += 1) {
+            const angle = Math.random() * TAU;
+            const radius = Math.sqrt(Math.random()) * 24;
+            dustPositions[i * 3] = 0.4 + Math.cos(angle) * radius;
+            dustPositions[i * 3 + 1] = 0.2 + Math.random() * 8.5;
+            dustPositions[i * 3 + 2] = 0.2 + Math.sin(angle) * radius;
+            dustScales[i] = 0.5 + Math.random() * 1.5;
+            dustPhases[i] = Math.random() * TAU;
+          }
+          const dustGeometry = new THREE.BufferGeometry();
+          dustGeometry.setAttribute("position", new THREE.BufferAttribute(dustPositions, 3));
+          dustGeometry.setAttribute("aScale", new THREE.BufferAttribute(dustScales, 1));
+          dustGeometry.setAttribute("aPhase", new THREE.BufferAttribute(dustPhases, 1));
+          const dustMaterial = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            toneMapped: false,
+            uniforms: {
+              uTime: { value: 0 },
+              uPixelRatio: { value: 1 },
+              uSize: { value: 1.5 },
+              uColor: { value: new THREE.Color("#cfe2f7") },
+            },
+            vertexShader: DUST_VERTEX,
+            fragmentShader: DUST_FRAGMENT,
+          });
+          const dust = new THREE.Points(dustGeometry, dustMaterial);
+          dust.renderOrder = 4;
+          scene.add(dust);
 
           /* ---------- signal gantry lenses, halo, beacon, wash ---------- */
 
@@ -661,15 +1332,25 @@ export function ConnectionStage3D(props: StageInput) {
               fragmentShader: LENS_FRAGMENT,
             });
             lensMats.push(material);
-            const disc = new THREE.Mesh(shared.disc, material);
+            const disc = new THREE.Mesh(shared.disc as Three.BufferGeometry, material);
             disc.scale.set(0.22, 0.22, 1);
             disc.position.set(SIGNAL_X, ly, SIGNAL_LENS_Z);
             disc.renderOrder = 3;
             scene.add(disc);
           });
 
-          const initialInput = inputRef.current;
-          const initTargets = deriveStageTargets(initialInput);
+          const makeGlowSprite = (color: string | number, opacity: number) => {
+            const material = new THREE.SpriteMaterial({
+              map: glowTexture,
+              color: new THREE.Color(color),
+              transparent: true,
+              opacity,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+              toneMapped: false,
+            });
+            return new THREE.Sprite(material);
+          };
 
           const halo = makeGlowSprite(initTargets.color, 0.8);
           halo.position.set(SIGNAL_X, LENS_Y[0], SIGNAL_LENS_Z + 0.08);
@@ -686,7 +1367,7 @@ export function ConnectionStage3D(props: StageInput) {
             blending: THREE.AdditiveBlending,
             toneMapped: false,
           });
-          const wash = new THREE.Mesh(shared.plane, washMaterial);
+          const wash = new THREE.Mesh(shared.plane as Three.BufferGeometry, washMaterial);
           wash.rotation.x = -Math.PI / 2;
           wash.position.set(SIGNAL_X, 0.09, SIGNAL_Z + 0.3);
           wash.scale.set(4.6, 4.6, 1);
@@ -708,7 +1389,7 @@ export function ConnectionStage3D(props: StageInput) {
             vertexShader: BEAM_VERTEX,
             fragmentShader: BEAM_FRAGMENT,
           });
-          const beaconBeam = new THREE.Mesh(shared.beam, beaconMaterial);
+          const beaconBeam = new THREE.Mesh(shared.beam as Three.BufferGeometry, beaconMaterial);
           beaconBeam.scale.set(0.35, 0.35, 4.5);
           beacon.add(beaconBeam);
           beacon.visible = false;
@@ -765,7 +1446,7 @@ export function ConnectionStage3D(props: StageInput) {
             vertexShader: BAR_VERTEX,
             fragmentShader: BAR_FRAGMENT,
           });
-          const slackBar = new THREE.Mesh(shared.plane, barMaterial);
+          const slackBar = new THREE.Mesh(shared.plane as Three.BufferGeometry, barMaterial);
           slackBar.rotation.x = -Math.PI / 2;
           slackBar.position.set(STAGE.M, 1.03, 1.05);
           slackBar.scale.set(0.001, 0.16, 1);
@@ -784,110 +1465,19 @@ export function ConnectionStage3D(props: StageInput) {
           slackGlowB.visible = false;
           scene.add(slackGlowB);
 
-          /* ---------- trains ---------- */
+          /* ---------- train sprites: headlight glow + beam + tail lamps ---------- */
 
-          interface TrainRig {
-            group: Three.Group;
-            headSprites: Three.SpriteMaterial[];
+          interface TrainFx {
+            node: Three.Object3D;
             beamMaterial: Three.ShaderMaterial;
             tailSprites: Three.Sprite[];
+            tailLamp: Three.Mesh | undefined;
           }
-
-          const makeTrain = (opts: {
-            body: number;
-            coach: number;
-            glow: number;
-            coachGlow: number;
-            beamOpacity: number;
-            withTail: boolean;
-          }): TrainRig => {
-            const lit: BoxSpec[] = [];
-            const glow: BoxSpec[] = [];
-            const roof = 0x0c1420;
-            const under = 0x070d16;
-            const bogie = 0x05090f;
-            const stripe = 0x9a7640;
-            const addLit = (
-              w: number,
-              h: number,
-              d: number,
-              x: number,
-              y: number,
-              z: number,
-              color: number
-            ) => {
-              lit.push({ w, h, d, x, y, z, color });
-            };
-            const addGlow = (
-              w: number,
-              h: number,
-              d: number,
-              x: number,
-              y: number,
-              z: number,
-              color: number
-            ) => {
-              glow.push({ w, h, d, x, y, z, color });
-            };
-
-            // Locomotive: nose at local x = 0, body extends toward -x.
-            addLit(4.6, 0.3, 2.2, -2.2, 0.62, 0, under);
-            addLit(2.0, 0.48, 2.1, -1.0, 0.24, 0, bogie);
-            addLit(2.0, 0.48, 2.1, -3.5, 0.24, 0, bogie);
-            addLit(3.8, 1.4, 2.8, -2.5, 1.47, 0, opts.body);
-            addLit(0.6, 1.25, 2.56, -0.3, 1.395, 0, opts.body);
-            addLit(4.2, 0.18, 2.5, -2.28, 2.26, 0, roof);
-            addLit(3.6, 0.12, 0.05, -2.5, 0.98, 1.42, stripe);
-            addLit(3.6, 0.12, 0.05, -2.5, 0.98, -1.42, stripe);
-
-            addGlow(0.05, 0.42, 1.9, -0.03, 1.62, 0, opts.glow);
-            for (const wx of [-0.95, -1.65, -2.35, -3.05]) {
-              addGlow(0.62, 0.36, 0.05, wx, 1.52, 1.425, opts.glow);
-              addGlow(0.62, 0.36, 0.05, wx, 1.52, -1.425, opts.glow);
-            }
-            addGlow(0.06, 0.14, 0.3, -0.02, 1.05, 0.8, 0xfff1d6);
-            addGlow(0.06, 0.14, 0.3, -0.02, 1.05, -0.8, 0xfff1d6);
-
-            // Two coaches with narrow gaps (total length 12.7).
-            for (const c0 of [-4.55, -8.7]) {
-              const cx = c0 - 2.0;
-              addLit(4.0, 1.35, 2.8, cx, 1.445, 0, opts.coach);
-              addLit(4.1, 0.28, 2.2, cx, 0.62, 0, under);
-              addLit(3.9, 0.16, 2.45, cx, 2.2, 0, roof);
-              addLit(1.8, 0.46, 2.1, cx - 1.3, 0.23, 0, bogie);
-              addLit(1.8, 0.46, 2.1, cx + 1.3, 0.23, 0, bogie);
-              addLit(3.8, 0.11, 0.05, cx, 0.98, 1.42, stripe);
-              addLit(3.8, 0.11, 0.05, cx, 0.98, -1.42, stripe);
-              for (const wx of [cx - 1.35, cx - 0.45, cx + 0.45, cx + 1.35]) {
-                addGlow(0.56, 0.34, 0.05, wx, 1.48, 1.425, opts.coachGlow);
-                addGlow(0.56, 0.34, 0.05, wx, 1.48, -1.425, opts.coachGlow);
-              }
-            }
-            addLit(0.22, 0.55, 1.4, -4.475, 1.2, 0, under);
-            addLit(0.22, 0.55, 1.4, -8.625, 1.2, 0, under);
-
-            const group = new THREE.Group();
-            group.add(
-              buildInstanced(lit, new THREE.MeshLambertMaterial({ color: 0xffffff }))
-            );
-            group.add(
-              buildInstanced(
-                glow,
-                new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })
-              )
-            );
-
-            const headSprites: Three.SpriteMaterial[] = [];
-            const core = makeGlowSprite("#fff0d0", 0.9);
-            core.position.set(0.14, 1.05, 0);
-            core.scale.set(1.4, 1.4, 1);
-            group.add(core);
-            headSprites.push(core.material as Three.SpriteMaterial);
-            const haloLight = makeGlowSprite("#ffcf8a", 0.34);
-            haloLight.position.set(0.2, 1.05, 0);
-            haloLight.scale.set(2.8, 2.8, 1);
-            group.add(haloLight);
-            headSprites.push(haloLight.material as Three.SpriteMaterial);
+          const attachTrainFx = (node: Three.Object3D, beamOpacity: number, withTail: boolean): TrainFx => {
+            const lampGlow = makeGlowSprite("#ffe9c4", 0.82);
+            lampGlow.position.set(0.18, 1.36, 0);
+            lampGlow.scale.set(2.5, 2.5, 1);
+            node.add(lampGlow);
 
             const beamMaterial = new THREE.ShaderMaterial({
               transparent: true,
@@ -897,61 +1487,43 @@ export function ConnectionStage3D(props: StageInput) {
               toneMapped: false,
               uniforms: {
                 uColor: { value: new THREE.Color("#ffe2b4") },
-                uOpacity: { value: opts.beamOpacity },
+                uOpacity: { value: beamOpacity },
               },
               vertexShader: BEAM_VERTEX,
               fragmentShader: BEAM_FRAGMENT,
             });
-            const beam = new THREE.Mesh(shared.beam, beamMaterial);
+            const beam = new THREE.Mesh(shared.beam as Three.BufferGeometry, beamMaterial);
             beam.scale.set(1.2, 1.2, 6);
             beam.rotation.y = Math.PI / 2;
-            beam.position.set(0.02, 1.05, 0);
+            beam.position.set(0.04, 1.36, 0);
             beam.renderOrder = 3;
-            group.add(beam);
+            node.add(beam);
 
             const tailSprites: Three.Sprite[] = [];
-            if (opts.withTail) {
-              // Rear-corner lamps, seated just outside the body sides so they
-              // stay visible from the +x/+z camera.
-              for (const tz of [-1.52, 1.52]) {
+            if (withTail) {
+              for (const tz of [-1.32, 1.32]) {
                 const tail = makeGlowSprite("#ff4f66", 0);
-                tail.position.set(-12.55, 1.15, tz);
+                tail.position.set(-12.72, 1.06, tz);
                 tail.scale.set(1.7, 1.7, 1);
                 tail.visible = false;
-                group.add(tail);
+                node.add(tail);
                 tailSprites.push(tail);
               }
             }
-
-            return { group, headSprites, beamMaterial, tailSprites };
+            return {
+              node,
+              beamMaterial,
+              tailSprites,
+              tailLamp: withTail ? tailLampB : undefined,
+            };
           };
-
-          const trainA = makeTrain({
-            body: 0x2c476b,
-            coach: 0x27405f,
-            glow: 0xffd49a,
-            coachGlow: 0xe8bd80,
-            beamOpacity: 0.15,
-            withTail: false,
-          });
-          trainA.group.position.set(initTargets.aNose, 0.24, TRACK_A_Z);
-          scene.add(trainA.group);
-
-          const trainB = makeTrain({
-            body: 0x28405f,
-            coach: 0x233954,
-            glow: 0xf2c784,
-            coachGlow: 0xd2a368,
-            beamOpacity: 0.12,
-            withTail: true,
-          });
-          trainB.group.position.set(initTargets.bNose, 0.24, TRACK_B_Z);
-          scene.add(trainB.group);
+          const trainAFx = attachTrainFx(trainA, 0.15, false);
+          const trainBFx = attachTrainFx(trainB, 0.12, true);
 
           /* ---------- walk path ---------- */
 
           const walkDashes = new THREE.InstancedMesh(
-            shared.box,
+            shared.box as Three.BufferGeometry,
             new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
             WALK_DASHES
           );
@@ -979,24 +1551,26 @@ export function ConnectionStage3D(props: StageInput) {
             const x0 = aNose - 2.0;
             const x1 = STAGE.M - 0.55;
             if (mode === "flat") {
-              flatPts[0].set(x0, 1.07, -0.95);
-              flatPts[1].set(x0 + 1.0, 1.07, -0.4);
-              flatPts[2].set(x1 - 1.05, 1.07, 0.4);
-              flatPts[3].set(x1, 1.07, 0.95);
+              flatPts[0].set(x0, 1.09, -0.95);
+              flatPts[1].set(x0 + 1.0, 1.09, -0.4);
+              flatPts[2].set(x1 - 1.05, 1.09, 0.4);
+              flatPts[3].set(x1, 1.09, 0.95);
               flatCurve.updateArcLengths();
               return flatCurve;
             }
             const dx = x1 - x0;
-            archPts[0].set(x0, 1.07, -0.95);
-            archPts[1].set(x0 + dx * 0.15, 2.55, -0.88);
-            archPts[2].set(x0 + dx * 0.36, 3.5, -0.45);
-            archPts[3].set(x0 + dx * 0.64, 3.5, 0.45);
-            archPts[4].set(x0 + dx * 0.85, 2.5, 0.88);
-            archPts[5].set(x1, 1.07, 0.95);
+            archPts[0].set(x0, 1.09, -0.95);
+            archPts[1].set(x0 + dx * 0.15, 2.6, -0.88);
+            archPts[2].set(x0 + dx * 0.36, 3.6, -0.45);
+            archPts[3].set(x0 + dx * 0.64, 3.6, 0.45);
+            archPts[4].set(x0 + dx * 0.85, 2.55, 0.88);
+            archPts[5].set(x1, 1.09, 0.95);
             archCurve.updateArcLengths();
             return archCurve;
           };
 
+          const dummy = new THREE.Object3D();
+          const tmpColor = new THREE.Color();
           const xAxis = new THREE.Vector3(X_AXIS.x, X_AXIS.y, X_AXIS.z);
           const walkPoint = new THREE.Vector3();
           const walkTangent = new THREE.Vector3();
@@ -1004,7 +1578,7 @@ export function ConnectionStage3D(props: StageInput) {
           const beadBase = new THREE.Color("#ffe7bc");
 
           const beadMaterial = new THREE.MeshBasicMaterial({ color: 0xffe7bc, toneMapped: false });
-          const bead = new THREE.Mesh(shared.bulb, beadMaterial);
+          const bead = new THREE.Mesh(shared.bulb as Three.BufferGeometry, beadMaterial);
           bead.scale.set(0.18, 0.18, 0.18);
           bead.visible = false;
           scene.add(bead);
@@ -1013,74 +1587,71 @@ export function ConnectionStage3D(props: StageInput) {
           beadGlow.visible = false;
           scene.add(beadGlow);
 
-          /* ---------- fog layers, near mist, dust ---------- */
+          /* ---------- orbit state ---------- */
 
-          const fogSpecs = [
-            { z: -7, y: 5.5, w: 44, h: 16, color: "#9cb9d8", seed: 1.7, scale: 3.2, order: 2 },
-            { z: -12, y: 7, w: 60, h: 22, color: "#8aabcf", seed: 8.3, scale: 4.8, order: 1 },
-          ];
-          const fogMats: Three.ShaderMaterial[] = fogSpecs.map((spec) => {
-            const material = new THREE.ShaderMaterial({
-              transparent: true,
-              depthWrite: false,
-              side: THREE.DoubleSide,
-              toneMapped: false,
-              uniforms: {
-                uTime: { value: 0 },
-                uColor: { value: new THREE.Color(spec.color) },
-                uOpacity: { value: initTargets.fogOpacity },
-                uSeed: { value: spec.seed },
-                uScale: { value: spec.scale },
-              },
-              vertexShader: FOG_VERTEX,
-              fragmentShader: FOG_FRAGMENT,
-            });
-            const plane = new THREE.Mesh(shared.plane, material);
-            plane.scale.set(spec.w, spec.h, 1);
-            plane.position.set(0, spec.y, spec.z);
-            plane.renderOrder = spec.order;
-            scene.add(plane);
-            return material;
-          });
-
-          const mist = makeGlowSprite("#9db8d8", initTargets.mistOpacity);
-          mist.position.set(0, 4.2, -5.5);
-          mist.scale.set(26, 9, 1);
-          mist.renderOrder = 2;
-          scene.add(mist);
-          const mistMaterial = mist.material as Three.SpriteMaterial;
-
-          const dustPositions = new Float32Array(DUST_COUNT * 3);
-          const dustScales = new Float32Array(DUST_COUNT);
-          const dustPhases = new Float32Array(DUST_COUNT);
-          for (let i = 0; i < DUST_COUNT; i += 1) {
-            dustPositions[i * 3] = (Math.random() - 0.5) * 34;
-            dustPositions[i * 3 + 1] = 0.2 + Math.random() * 6.8;
-            dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 12;
-            dustScales[i] = 0.5 + Math.random() * 1.5;
-            dustPhases[i] = Math.random() * TAU;
+          interface ResetAnim {
+            t0: number;
+            fromYaw: number;
+            dYaw: number;
+            fromElev: number;
+            toElev: number;
+            fromRadius: number;
+            toRadius: number;
           }
-          const dustGeometry = new THREE.BufferGeometry();
-          dustGeometry.setAttribute("position", new THREE.BufferAttribute(dustPositions, 3));
-          dustGeometry.setAttribute("aScale", new THREE.BufferAttribute(dustScales, 1));
-          dustGeometry.setAttribute("aPhase", new THREE.BufferAttribute(dustPhases, 1));
-          const dustMaterial = new THREE.ShaderMaterial({
-            transparent: true,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-            toneMapped: false,
-            uniforms: {
-              uTime: { value: 0 },
-              uPixelRatio: { value: 1 },
-              uSize: { value: 1.5 },
-              uColor: { value: new THREE.Color("#cfe2f7") },
-            },
-            vertexShader: DUST_VERTEX,
-            fragmentShader: DUST_FRAGMENT,
-          });
-          const dust = new THREE.Points(dustGeometry, dustMaterial);
-          dust.renderOrder = 4;
-          scene.add(dust);
+          const orbit = {
+            yaw: ORBIT.yaw,
+            elev: ORBIT.elev,
+            radius: ORBIT.radiusDesktop,
+            yawVel: 0,
+            elevVel: 0,
+          };
+          let portrait = false;
+          let userInteracted = false;
+          let resetAnim: ResetAnim | null = null;
+          let elapsed = 0;
+          let lastFrame = 0;
+          let lastNow = 0;
+          let inView = true;
+          let viewW = 1;
+          let viewH = 1;
+          let dprScale = 1;
+          let baseDpr = 1;
+          let dirty = true;
+          let driftEnv = 0;
+          let parallaxX = 0;
+          let parallaxY = 0;
+          let parallaxCurX = 0;
+          let parallaxCurY = 0;
+          let frameCostAvg = 16;
+          let frameCostCount = 0;
+
+          const radiusMin = () => (portrait ? ORBIT.radiusPortraitMin : ORBIT.radiusDesktopMin);
+          const radiusMax = () => (portrait ? ORBIT.radiusPortraitMax : ORBIT.radiusDesktopMax);
+          const clampRadius = (value: number) => clamp(value, radiusMin(), radiusMax());
+          const defaultRadius = () => (portrait ? ORBIT.radiusPortrait : ORBIT.radiusDesktop);
+
+          const lastBounds = { canIn: true, canOut: true };
+          const pushBounds = () => {
+            const canIn = orbit.radius > radiusMin() + 0.01;
+            const canOut = orbit.radius < radiusMax() - 0.01;
+            if (canIn === lastBounds.canIn && canOut === lastBounds.canOut) return;
+            lastBounds.canIn = canIn;
+            lastBounds.canOut = canOut;
+            setZoomBounds({ canIn, canOut });
+          };
+
+          const markInteracted = () => {
+            if (!userInteracted) {
+              userInteracted = true;
+              setInteracted(true);
+            }
+            resetAnim = null;
+            parallaxX = 0;
+            parallaxY = 0;
+            parallaxCurX = 0;
+            parallaxCurY = 0;
+            driftEnv = 0;
+          };
 
           /* ---------- animated state ---------- */
 
@@ -1104,25 +1675,8 @@ export function ConnectionStage3D(props: StageInput) {
               : color.clone()
           );
           const lensLevelsCur: number[] = [0, 1, 2].map((i) =>
-            i === initTargets.litLamp ? 1 : initialInput.loading ? 0.1 : 0.14
+            i === initTargets.litLamp ? 1 : inputRef.current.loading ? 0.1 : 0.14
           );
-
-          const pointer = { x: 0, y: 0, az: 0, el: 0 };
-          let dragYaw = 0;
-          let dragPitch = 0;
-          let dragYawCur = 0;
-          let dragPitchCur = 0;
-          let isDragging = false;
-          let lastPointerX = 0;
-          let lastPointerY = 0;
-
-          let elapsed = 0;
-          let lastFrame = 0;
-          let lastNow = 0;
-          let inView = true;
-          let viewW = 1;
-          let viewH = 1;
-          let portrait = false;
 
           let started = false;
           let lastKey = "";
@@ -1132,43 +1686,17 @@ export function ConnectionStage3D(props: StageInput) {
           let transT = 0;
           let burstActive = false;
           let burstAge = 0;
-
           let announcedReady = false;
-          const anchors = {
-            a: new THREE.Vector3(),
-            b: new THREE.Vector3(),
-            station: new THREE.Vector3(-4.2, 3.9, 0.4),
-            slack: new THREE.Vector3(),
-            walk: new THREE.Vector3(STAGE.M - 0.55, 1.77, 0.95),
-          };
-          const projected = new THREE.Vector3();
 
-          const placeTag = (
-            el: HTMLSpanElement | null | undefined,
-            anchor: Three.Vector3,
-            visible: boolean
-          ) => {
-            if (!el) return;
-            if (!visible) {
-              if (el.style.opacity !== "0") el.style.opacity = "0";
-              return;
-            }
-            projected.copy(anchor).project(camera);
-            if (projected.z > 1 || projected.z < -1) {
-              if (el.style.opacity !== "0") el.style.opacity = "0";
-              return;
-            }
-            const px = Math.max(12, Math.min(viewW - 12, (projected.x * 0.5 + 0.5) * viewW));
-            const rawY = (-projected.y * 0.5 + 0.5) * viewH;
-            // Keep the pill fully inside the stage (the tag is offset -40/-30px).
-            const py = Math.max(36, Math.min(viewH - 22, rawY));
-            el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
-            el.style.opacity = "1";
-          };
+          /* ---------- render ---------- */
 
           const renderFrame = (time: number, dt: number, snap: boolean) => {
             const input = inputRef.current;
             const targets = deriveStageTargets(input);
+
+            // signage / clock refresh (cheap unless props or the minute changed)
+            refreshSigns();
+            refreshClock();
 
             // Transition detection: only a real state change after first load.
             if (!started) {
@@ -1216,7 +1744,6 @@ export function ConnectionStage3D(props: StageInput) {
             /* ---- transition envelopes ---- */
             let boost = 1;
             let haloBoost = 1;
-            let radiusBump = 0;
             if (transitionActive && !reducedMotion) {
               const t = transT;
               if (t < 1.3) {
@@ -1225,13 +1752,6 @@ export function ConnectionStage3D(props: StageInput) {
                 boost = 1 + 0.6 * Math.min(up, down);
               }
               if (t < 0.9) haloBoost = 1 + 0.22 * Math.sin(Math.PI * Math.min(1, t / 0.9));
-              if (t < 1.7) {
-                const down =
-                  t < 0.7
-                    ? 1 - Math.pow(1 - t / 0.7, 3)
-                    : 1 - smoothstep(0, 1, (t - 0.7) / 1.0);
-                radiusBump = -0.9 * down;
-              }
             }
 
             /* ---- positions + scalars ---- */
@@ -1242,11 +1762,7 @@ export function ConnectionStage3D(props: StageInput) {
             const barMixTarget = targets.slackVisible && targets.slackLen > 0 ? 1 : 0;
             barMixCur = damp(barMixCur, barMixTarget, 3);
             fogUncCur = damp(fogUncCur, targets.fogUnc, 3);
-            walkFadeCur = damp(
-              walkFadeCur,
-              targets.walkVisible ? targets.walkOpacity : 0,
-              3
-            );
+            walkFadeCur = damp(walkFadeCur, targets.walkVisible ? targets.walkOpacity : 0, 3);
             atRiskMixCur = damp(atRiskMixCur, targets.beacon ? 1 : 0, 3);
             tailMixCur = damp(tailMixCur, targets.tailLights ? 1 : 0, 3);
 
@@ -1279,8 +1795,7 @@ export function ConnectionStage3D(props: StageInput) {
                   breatheTarget = 0.92 + 0.1 * Math.sin(0.95 * time);
                   break;
                 case "AT_RISK":
-                  breatheTarget =
-                    0.85 + 0.35 * Math.pow(0.5 + 0.5 * Math.sin(2.4 * time), 4);
+                  breatheTarget = 0.85 + 0.35 * Math.pow(0.5 + 0.5 * Math.sin(2.4 * time), 4);
                   break;
                 case "MISSED":
                   breatheTarget = 0.95 + 0.05 * Math.sin(0.35 * time);
@@ -1323,7 +1838,7 @@ export function ConnectionStage3D(props: StageInput) {
               lensMats[i].uniforms.uTime.value = time;
             }
 
-            const haloMaterial = halo.material as Three.SpriteMaterial;
+            const haloMaterialSp = halo.material as Three.SpriteMaterial;
             const haloOpacityTarget = lit >= 0 ? 0.9 * Math.max(0, breatheCur) : 0;
             haloOpacityCur = damp(haloOpacityCur, haloOpacityTarget, 4);
             if (lit >= 0) {
@@ -1332,8 +1847,8 @@ export function ConnectionStage3D(props: StageInput) {
             halo.position.y = haloYCur;
             halo.scale.setScalar(2.4 * haloBoost * (0.92 + 0.1 * breatheCur));
             halo.scale.z = 1;
-            haloMaterial.opacity = haloOpacityCur;
-            haloMaterial.color.copy(stateColorCur);
+            haloMaterialSp.opacity = haloOpacityCur;
+            haloMaterialSp.color.copy(stateColorCur);
 
             washMaterial.color.copy(stateColorCur);
             washMaterial.opacity = 0.15 * (0.9 + 0.1 * breatheCur) * (silent ? 0.35 : 1);
@@ -1344,11 +1859,16 @@ export function ConnectionStage3D(props: StageInput) {
             beacon.visible = atRiskMixCur > 0.4;
 
             /* ---- trains ---- */
-            trainA.group.position.x = aNoseCur;
-            trainB.group.position.x = bNoseCur;
-            for (const sprite of trainB.tailSprites) {
+            trainAFx.node.position.x = aNoseCur;
+            trainBFx.node.position.x = bNoseCur;
+            for (const sprite of trainBFx.tailSprites) {
               sprite.visible = tailMixCur > 0.01;
               (sprite.material as Three.SpriteMaterial).opacity = 0.95 * tailMixCur;
+            }
+            if (trainBFx.tailLamp) {
+              const tm = trainBFx.tailLamp.material as Three.MeshStandardMaterial;
+              trainBFx.tailLamp.visible = tailMixCur > 0.01;
+              tm.emissiveIntensity = 0.4 + 2.6 * tailMixCur;
             }
 
             /* ---- walk path ---- */
@@ -1381,8 +1901,6 @@ export function ConnectionStage3D(props: StageInput) {
               beadGlow.position.copy(walkPoint);
               (beadGlow.material as Three.SpriteMaterial).opacity = 0.7 * walkFadeCur;
               beadMaterial.color.copy(beadBase).multiplyScalar(0.35 + 0.65 * walkFadeCur);
-              walkCurve.getPointAt(0.5, anchors.walk);
-              anchors.walk.y += 0.7;
             }
             walkDashes.visible = walkShown;
             bead.visible = walkShown;
@@ -1408,88 +1926,82 @@ export function ConnectionStage3D(props: StageInput) {
               (slackGlowB.material as Three.SpriteMaterial).opacity = glowOpacity;
               (slackGlowA.material as Three.SpriteMaterial).color.copy(stateColorCur);
               (slackGlowB.material as Three.SpriteMaterial).color.copy(stateColorCur);
-              anchors.slack.set(outer, 1.5, 1.1);
             }
 
-            /* ---- lamp breathing + fog + dust ---- */
-            lampSprites.forEach((sprite, i) => {
-              const material = sprite.material as Three.SpriteMaterial;
-              const breath = 0.55 + 0.08 * Math.sin(time * 1.3 + i * 1.7);
-              material.opacity = breath;
-              const scale = LAMP_SCALE[i] * (0.96 + 0.05 * Math.sin(time * 1.1 + i * 2.1));
-              sprite.scale.set(scale, scale, 1);
-            });
-
+            /* ---- fog + halos + dust ---- */
             const fogOpacityCur = 0.26 + 0.22 * fogUncCur;
-            const mistOpacityCur = 0.1 + 0.1 * fogUncCur;
-            fogMats[0].uniforms.uTime.value = time;
-            fogMats[1].uniforms.uTime.value = time;
-            fogMats[0].uniforms.uOpacity.value =
-              fogOpacityCur * (0.96 + 0.04 * Math.sin(time * 0.13 + 1.2));
-            fogMats[1].uniforms.uOpacity.value =
-              fogOpacityCur * (0.96 + 0.04 * Math.sin(time * 0.085 + 4.1));
-            mistMaterial.opacity = mistOpacityCur;
-            mist.position.x = reducedMotion ? 0 : Math.sin(time * 0.07) * 3.0;
-            mist.position.y = 4.2 + (reducedMotion ? 0 : Math.cos(time * 0.05) * 0.4);
+            fogMaterial.opacity = fogOpacityCur * (0.92 + 0.08 * Math.sin(time * 0.11 + 1.2));
+            if (fogMaterial.map) fogMaterial.map.offset.x = time * 0.0035;
+            haloMaterial.uniforms.uTime.value = time;
+            haloMaterial.uniforms.uScale.value = pointScale;
             dustMaterial.uniforms.uTime.value = time;
 
-            /* ---- camera ---- */
-            const drift = !reducedMotion;
-            const idleAz = drift ? 0.09 * Math.sin(0.11 * time) : 0;
-            const idleEl = drift ? 0.02 * Math.sin(0.083 * time) : 0;
-            const idleRad = drift ? 0.5 * Math.sin(0.07 * time) : 0;
-            const idleTy = drift ? 0.06 * Math.sin(0.09 * time) : 0;
-
-            if (canParallax) {
-              pointer.az = damp(pointer.az, pointer.x * 0.1, 3);
-              pointer.el = damp(pointer.el, pointer.y * 0.035, 3);
-            } else {
-              pointer.az = 0;
-              pointer.el = 0;
-            }
-            if (canDrag) {
-              if (isDragging) {
-                dragYawCur = dragYaw;
-                dragPitchCur = dragPitch;
-              } else {
-                dragYawCur = damp(dragYawCur, 0, 1.2);
-                dragPitchCur = damp(dragPitchCur, 0, 1.2);
-                dragYaw = dragYawCur;
-                dragPitch = dragPitchCur;
+            /* ---- orbit integration ---- */
+            if (resetAnim) {
+              const nowT = performance.now();
+              const t = reducedMotion ? 1 : clamp((nowT - resetAnim.t0) / ORBIT.resetMs, 0, 1);
+              const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+              orbit.yaw = resetAnim.fromYaw + resetAnim.dYaw * e;
+              orbit.elev = resetAnim.fromElev + (resetAnim.toElev - resetAnim.fromElev) * e;
+              orbit.radius = resetAnim.fromRadius + (resetAnim.toRadius - resetAnim.fromRadius) * e;
+              orbit.yawVel = 0;
+              orbit.elevVel = 0;
+              if (t >= 1) resetAnim = null;
+            } else if (!reducedMotion) {
+              if (!isDragging && (Math.abs(orbit.yawVel) > 0.0005 || Math.abs(orbit.elevVel) > 0.0005)) {
+                orbit.yaw += orbit.yawVel * dt;
+                const nextElev = orbit.elev + orbit.elevVel * dt;
+                const clampedElev = clamp(nextElev, ORBIT.elevMin, ORBIT.elevMax);
+                if (clampedElev !== nextElev) orbit.elevVel = 0;
+                orbit.elev = clampedElev;
+                const decay = Math.exp(-ORBIT.inertiaDamping * dt);
+                orbit.yawVel *= decay;
+                orbit.elevVel *= decay;
+                if (Math.abs(orbit.yawVel) <= 0.0005) orbit.yawVel = 0;
+                if (Math.abs(orbit.elevVel) <= 0.0005) orbit.elevVel = 0;
               }
+            } else {
+              orbit.yawVel = 0;
+              orbit.elevVel = 0;
             }
+            if (resetAnim) pushBounds();
 
-            const targetX = portrait ? 0.2 : STAGE.M;
-            const targetY = 2.0 + idleTy;
-            const targetZ = 0.2;
-            const baseRadius = portrait ? 23 : 17.5;
-            const azimuth = BASE_AZIMUTH + idleAz + pointer.az + dragYawCur;
-            const elevation = BASE_ELEVATION + idleEl + pointer.el + dragPitchCur;
-            const radius = baseRadius + idleRad + radiusBump;
-            const cosEl = Math.cos(elevation);
+            // idle drift + hover parallax (both stop permanently after first interaction)
+            const driftTarget = !reducedMotion && !userInteracted ? 1 : 0;
+            driftEnv = snap ? driftTarget : driftEnv + (driftTarget - driftEnv) * (1 - Math.exp(-dt * 2.4));
+            if (driftEnv < 0.001) driftEnv = driftTarget === 0 ? 0 : driftEnv;
+            const driftYaw = driftEnv * 0.035 * Math.sin(time * 0.18);
+            const driftElev = driftEnv * 0.012 * Math.sin(time * 0.14);
+
+            const parTargetX = canParallax && !userInteracted && !isDragging ? parallaxX : 0;
+            const parTargetY = canParallax && !userInteracted && !isDragging ? parallaxY : 0;
+            parallaxCurX = snap ? parTargetX : parallaxCurX + (parTargetX - parallaxCurX) * (1 - Math.exp(-dt * 2.5));
+            parallaxCurY = snap ? parTargetY : parallaxCurY + (parTargetY - parallaxCurY) * (1 - Math.exp(-dt * 2.5));
+            if (Math.abs(parallaxCurX) < 0.0005) parallaxCurX = 0;
+            if (Math.abs(parallaxCurY) < 0.0005) parallaxCurY = 0;
+            const parYaw = parallaxCurX * 0.075;
+            const parElev = -parallaxCurY * 0.035;
+
+            /* ---- camera ---- */
+            const target = portrait ? ORBIT.targetPortrait : ORBIT.targetDesktop;
+            const yaw = orbit.yaw + driftYaw + parYaw;
+            const elev = clamp(orbit.elev + driftElev + parElev, ORBIT.elevMin, ORBIT.elevMax);
+            const radius = orbit.radius;
+            const cosEl = Math.cos(elev);
             camera.position.set(
-              targetX + radius * cosEl * Math.sin(azimuth),
-              targetY + radius * Math.sin(elevation),
-              targetZ + radius * cosEl * Math.cos(azimuth)
+              target[0] + radius * cosEl * Math.sin(yaw),
+              target[1] + radius * Math.sin(elev),
+              target[2] + radius * cosEl * Math.cos(yaw)
             );
-            camera.lookAt(targetX, targetY, targetZ);
+            camera.lookAt(target[0], target[1], target[2]);
 
-            /* ---- labels anchors ---- */
-            anchors.a.set(aNoseCur - 2.2, 3.15, TRACK_A_Z);
-            anchors.b.set(bNoseCur - 2.2, 3.15, TRACK_B_Z);
-            anchors.station.set(-4.2, 3.15, 0.4);
-
+            const renderStart = performance.now();
             renderer.render(scene, camera);
-
-            placeTag(tagRefs.current[0], anchors.a, true);
-            placeTag(tagRefs.current[1], anchors.b, true);
-            placeTag(tagRefs.current[2], anchors.station, true);
-            placeTag(tagRefs.current[3], anchors.slack, targets.slackVisible);
-            placeTag(
-              tagRefs.current[4],
-              anchors.walk,
-              targets.walkVisible && walkCurve != null
-            );
+            if (!snap) {
+              const cost = performance.now() - renderStart;
+              frameCostAvg = frameCostAvg * 0.92 + cost * 0.08;
+              frameCostCount += 1;
+            }
 
             if (!announcedReady) {
               announcedReady = true;
@@ -1498,39 +2010,365 @@ export function ConnectionStage3D(props: StageInput) {
             }
           };
 
-          /* ---- resize ---- */
+          /* ---------- sizing / camera params ---------- */
 
-          let lastWidth = 0;
-          let lastHeight = 0;
-          let lastDpr = 0;
-          const resize = () => {
+          let pointScale = 1;
+          const applySize = () => {
             const rect = canvas.getBoundingClientRect();
             const width = Math.max(1, Math.round(rect.width));
             const height = Math.max(1, Math.round(rect.height));
-            const dpr = Math.min(
-              window.devicePixelRatio || 1,
-              coarsePointer ? 1 : window.innerWidth > 1800 ? 1.25 : 1.5
-            );
-            if (width === lastWidth && height === lastHeight && dpr === lastDpr) return;
-            lastWidth = width;
-            lastHeight = height;
-            lastDpr = dpr;
+            const dprCap = coarsePointer ? 1 : window.innerWidth > 1800 ? 1.25 : 1.5;
+            baseDpr = Math.min(window.devicePixelRatio || 1, dprCap);
+            const dpr = Math.max(0.7, baseDpr * dprScale);
             viewW = width;
             viewH = height;
             renderer.setPixelRatio(dpr);
             renderer.setSize(width, height, false);
             camera.aspect = width / height;
-            if (!portrait && camera.aspect < 0.8) portrait = true;
-            else if (portrait && camera.aspect > 0.86) portrait = false;
-            camera.fov = portrait ? 40 : 30;
+            const nextPortrait = width / height <= 0.8 || window.innerWidth < 760;
+            if (nextPortrait !== portrait) {
+              portrait = nextPortrait;
+              if (!userInteracted && !resetAnim) {
+                orbit.radius = defaultRadius();
+              } else {
+                orbit.radius = clampRadius(orbit.radius);
+              }
+            }
+            camera.fov = portrait ? ORBIT.fovPortrait : ORBIT.fovDesktop;
+            camera.near = ORBIT.near;
+            camera.far = ORBIT.far;
             camera.updateProjectionMatrix();
             dustMaterial.uniforms.uPixelRatio.value = dpr;
             burstMaterial.uniforms.uPixelRatio.value = dpr;
-            renderFrame(reducedMotion ? STATIC_T : elapsed, 0, reducedMotion);
+            pointScale = (viewH * dpr * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
+            pushBounds();
           };
 
-          if (reducedMotion) {
-            repaintRef.current = () => renderFrame(STATIC_T, 0, true);
+          let lastWidth = 0;
+          let lastHeight = 0;
+          const resize = () => {
+            const rect = canvas.getBoundingClientRect();
+            const width = Math.max(1, Math.round(rect.width));
+            const height = Math.max(1, Math.round(rect.height));
+            const dprCap = coarsePointer ? 1 : window.innerWidth > 1800 ? 1.25 : 1.5;
+            const wantDpr = Math.max(0.7, Math.min(window.devicePixelRatio || 1, dprCap) * dprScale);
+            if (
+              width === lastWidth &&
+              height === lastHeight &&
+              Math.abs(wantDpr - (renderer.getPixelRatio() || 0)) < 0.001
+            ) {
+              return;
+            }
+            lastWidth = width;
+            lastHeight = height;
+            applySize();
+            if (reducedMotion) renderFrame(STATIC_T, 0, true);
+            else {
+              dirty = true;
+              renderFrame(elapsed, 0, true);
+            }
+          };
+
+          /* ---------- pointer / wheel / keyboard controls ---------- */
+
+          const pointers = new Map<number, { x: number; y: number }>();
+          let drag: { id: number; lastX: number; lastY: number; lastT: number } | null = null;
+          let pinch: { d0: number; r0: number } | null = null;
+          let isDragging = false;
+          let lastTap = { t: 0, x: 0, y: 0 };
+
+          const requestRender = () => {
+            dirty = true;
+            if (reducedMotion) renderFrame(STATIC_T, 0, true);
+          };
+
+          const pinchDistance = (): number => {
+            const vals = Array.from(pointers.values());
+            if (vals.length < 2) return 0;
+            const dx = vals[0].x - vals[1].x;
+            const dy = vals[0].y - vals[1].y;
+            return Math.hypot(dx, dy);
+          };
+
+          const resetView = () => {
+            markInteracted();
+            orbit.yawVel = 0;
+            orbit.elevVel = 0;
+            const toYaw = ORBIT.yaw;
+            const toElev = ORBIT.elev;
+            const toRadius = defaultRadius();
+            if (reducedMotion) {
+              orbit.yaw = toYaw;
+              orbit.elev = toElev;
+              orbit.radius = toRadius;
+              resetAnim = null;
+              pushBounds();
+              dirty = true;
+              renderFrame(STATIC_T, 0, true);
+              return;
+            }
+            let dYaw = (toYaw - orbit.yaw) % TAU;
+            if (dYaw > Math.PI) dYaw -= TAU;
+            if (dYaw < -Math.PI) dYaw += TAU;
+            resetAnim = {
+              t0: performance.now(),
+              fromYaw: orbit.yaw,
+              dYaw,
+              fromElev: orbit.elev,
+              toElev,
+              fromRadius: orbit.radius,
+              toRadius,
+            };
+            dirty = true;
+          };
+
+          const zoomBy = (delta: number) => {
+            markInteracted();
+            orbit.radius = clampRadius(orbit.radius + delta);
+            pushBounds();
+            requestRender();
+          };
+
+          apiRef.current = {
+            zoomIn: () => zoomBy(-ORBIT.zoomStep),
+            zoomOut: () => zoomBy(ORBIT.zoomStep),
+            reset: resetView,
+          };
+
+          const onPointerDown = (event: PointerEvent) => {
+            if (event.pointerType === "mouse" && event.button !== 0) return;
+            markInteracted();
+            orbit.yawVel = 0;
+            orbit.elevVel = 0;
+            pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (pointers.size === 1) {
+              drag = {
+                id: event.pointerId,
+                lastX: event.clientX,
+                lastY: event.clientY,
+                lastT: performance.now(),
+              };
+              isDragging = true;
+              setDragging(true);
+              try {
+                canvas.setPointerCapture(event.pointerId);
+              } catch {
+                // pointer capture is best-effort (synthetic events can reject it)
+              }
+            } else if (pointers.size === 2) {
+              drag = null;
+              isDragging = false;
+              setDragging(false);
+              const d0 = pinchDistance();
+              if (d0 > 4) pinch = { d0, r0: orbit.radius };
+            }
+          };
+
+          const onPointerMove = (event: PointerEvent) => {
+            const rec = pointers.get(event.pointerId);
+            if (!rec) return;
+            rec.x = event.clientX;
+            rec.y = event.clientY;
+            if (pinch && pointers.size >= 2) {
+              if (event.cancelable) event.preventDefault();
+              const d = pinchDistance();
+              if (d > 4 && pinch.d0 > 4) {
+                orbit.radius = clampRadius((pinch.r0 * pinch.d0) / d);
+                pushBounds();
+                requestRender();
+              }
+              return;
+            }
+            if (!drag || drag.id !== event.pointerId) return;
+            const dx = event.clientX - drag.lastX;
+            const dy = event.clientY - drag.lastY;
+            drag.lastX = event.clientX;
+            drag.lastY = event.clientY;
+            const now = performance.now();
+            const dtMs = now - drag.lastT;
+            drag.lastT = now;
+            const prevElev = orbit.elev;
+            const dYaw = -dx * ORBIT.dragYaw;
+            orbit.yaw -= dx * ORBIT.dragYaw;
+            orbit.elev = clamp(orbit.elev + dy * ORBIT.dragElev, ORBIT.elevMin, ORBIT.elevMax);
+            if (dtMs > 0.5 && dtMs < 200) {
+              const dtSec = dtMs / 1000;
+              const instYaw = dYaw / dtSec;
+              const instElev = ((orbit.elev - prevElev) / dtSec);
+              orbit.yawVel = clamp(orbit.yawVel * 0.6 + instYaw * 0.4, -8, 8);
+              orbit.elevVel = clamp(orbit.elevVel * 0.65 + instElev * 0.35, -4, 4);
+            }
+            requestRender();
+          };
+
+          const endPointer = (event: PointerEvent, cancelled: boolean) => {
+            if (!pointers.has(event.pointerId)) return;
+            pointers.delete(event.pointerId);
+            if (pinch) {
+              if (pointers.size < 2) pinch = null;
+              if (pointers.size === 1) {
+                const remaining = Array.from(pointers.entries())[0];
+                drag = {
+                  id: remaining[0],
+                  lastX: remaining[1].x,
+                  lastY: remaining[1].y,
+                  lastT: performance.now(),
+                };
+                isDragging = true;
+                setDragging(true);
+              }
+              return;
+            }
+            if (drag && drag.id === event.pointerId) {
+              const now = performance.now();
+              const still = now - drag.lastT;
+              drag = null;
+              isDragging = false;
+              setDragging(false);
+              try {
+                if (canvas.hasPointerCapture(event.pointerId)) {
+                  canvas.releasePointerCapture(event.pointerId);
+                }
+              } catch {
+                // ignore
+              }
+              if (cancelled || reducedMotion || still > 90) {
+                orbit.yawVel = 0;
+                orbit.elevVel = 0;
+              }
+              // double-tap reset (touch / pen only)
+              if (!cancelled && event.pointerType !== "mouse") {
+                const t = performance.now();
+                const dist = Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y);
+                if (t - lastTap.t < 320 && dist < 26 && pointers.size === 0) {
+                  lastTap = { t: 0, x: 0, y: 0 };
+                  resetView();
+                } else {
+                  lastTap = { t, x: event.clientX, y: event.clientY };
+                }
+              }
+            }
+          };
+
+          const onPointerUp = (event: PointerEvent) => endPointer(event, false);
+          const onPointerCancel = (event: PointerEvent) => endPointer(event, true);
+
+          const onWheel = (event: WheelEvent) => {
+            if (!(event.ctrlKey || event.metaKey)) return; // plain wheel always scrolls the page
+            event.preventDefault();
+            markInteracted();
+            orbit.yawVel = 0;
+            orbit.elevVel = 0;
+            const delta = clamp(event.deltaY, -240, 240);
+            orbit.radius = clampRadius(orbit.radius * Math.exp(delta * 0.001));
+            pushBounds();
+            requestRender();
+          };
+
+          const onDoubleClick = (event: MouseEvent) => {
+            event.preventDefault();
+            resetView();
+          };
+
+          const onKeyDown = (event: KeyboardEvent) => {
+            if (event.defaultPrevented) return;
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            let handled = true;
+            switch (event.key) {
+              case "ArrowLeft":
+                markInteracted();
+                orbit.yaw -= ORBIT.keyYaw;
+                break;
+              case "ArrowRight":
+                markInteracted();
+                orbit.yaw += ORBIT.keyYaw;
+                break;
+              case "ArrowUp":
+                markInteracted();
+                orbit.elev = clamp(orbit.elev + ORBIT.keyElev, ORBIT.elevMin, ORBIT.elevMax);
+                break;
+              case "ArrowDown":
+                markInteracted();
+                orbit.elev = clamp(orbit.elev - ORBIT.keyElev, ORBIT.elevMin, ORBIT.elevMax);
+                break;
+              case "+":
+              case "=":
+                zoomBy(-ORBIT.zoomStep);
+                break;
+              case "-":
+              case "_":
+                zoomBy(ORBIT.zoomStep);
+                break;
+              case "Home":
+              case "0":
+                resetView();
+                break;
+              default:
+                handled = false;
+            }
+            if (!handled) return;
+            event.preventDefault();
+            orbit.yawVel = 0;
+            orbit.elevVel = 0;
+            requestRender();
+          };
+
+          const onHoverMove = (event: PointerEvent) => {
+            if (!canParallax || userInteracted || isDragging) return;
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width < 1 || rect.height < 1) return;
+            const inside =
+              event.clientX >= rect.left &&
+              event.clientX <= rect.right &&
+              event.clientY >= rect.top &&
+              event.clientY <= rect.bottom;
+            if (!inside) {
+              parallaxX = 0;
+              parallaxY = 0;
+              return;
+            }
+            parallaxX = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+            parallaxY = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+          };
+          const onHoverLeave = () => {
+            parallaxX = 0;
+            parallaxY = 0;
+          };
+
+          /* ---------- observers + loop ---------- */
+
+          const onContextLost = (event: Event) => {
+            event.preventDefault();
+            stop();
+            fail();
+          };
+
+          listen(canvas, "pointerdown", onPointerDown as EventListener);
+          listen(canvas, "pointermove", onPointerMove as EventListener, { passive: false });
+          listen(canvas, "pointerup", onPointerUp as EventListener);
+          listen(canvas, "pointercancel", onPointerCancel as EventListener);
+          listen(canvas, "lostpointercapture", onPointerCancel as EventListener);
+          listen(canvas, "wheel", onWheel as EventListener, { passive: false });
+          listen(canvas, "dblclick", onDoubleClick as EventListener);
+          listen(wrapper, "keydown", onKeyDown as EventListener);
+          if (canParallax) {
+            listen(window, "pointermove", onHoverMove as EventListener, { passive: true });
+            listen(document.documentElement, "mouseleave", onHoverLeave as EventListener);
+            listen(window, "blur", onHoverLeave as EventListener);
+          }
+          listen(canvas, "webglcontextlost", onContextLost as EventListener);
+
+          let intersectionObserver: IntersectionObserver | null = null;
+          if (typeof IntersectionObserver !== "undefined") {
+            intersectionObserver = new IntersectionObserver(
+              (entries) => {
+                inView = entries[0]?.isIntersecting ?? true;
+                if (inView) start();
+                else stop();
+              },
+              { threshold: 0.01 }
+            );
+            intersectionObserver.observe(canvas);
           }
 
           let resizeRaf = 0;
@@ -1538,11 +2376,31 @@ export function ConnectionStage3D(props: StageInput) {
             if (resizeRaf) return;
             resizeRaf = requestAnimationFrame(() => {
               resizeRaf = 0;
-              resize();
+              if (!disposed) resize();
             });
           };
+          const resizeObserver =
+            typeof ResizeObserver !== "undefined"
+              ? new ResizeObserver(() => scheduleResize())
+              : null;
+          resizeObserver?.observe(canvas);
+          listen(window, "resize", scheduleResize as EventListener);
 
-          /* ---- loop ---- */
+          const onVisibilityChange = () => {
+            if (document.hidden) stop();
+            else start();
+          };
+          listen(document, "visibilitychange", onVisibilityChange as EventListener);
+
+          // clock rollover once a minute (works even when the rAF loop is paused / reduced motion)
+          const clockTimer = window.setInterval(() => {
+            if (disposed || document.hidden || !inView) return;
+            refreshSigns();
+            if (refreshClock()) {
+              if (reducedMotion) renderFrame(STATIC_T, 0, true);
+              else dirty = true;
+            }
+          }, 12000);
 
           let raf = 0;
           const stop = () => {
@@ -1558,16 +2416,29 @@ export function ConnectionStage3D(props: StageInput) {
             if (!canRun()) return;
             raf = requestAnimationFrame(tick);
             if (now - lastFrame < 33.3) return;
-            const delta = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0.016;
+            const delta = lastNow ? Math.min(0.12, (now - lastNow) / 1000) : 0.016;
             lastFrame = now;
             lastNow = now;
             elapsed += delta;
+
+            // optional adaptive DPR step-down when frames are consistently heavy
+            if (frameCostCount >= 45) {
+              frameCostCount = 0;
+              if (frameCostAvg > 28 && dprScale > 0.72) {
+                dprScale = Math.max(0.7, dprScale * 0.84);
+                frameCostAvg = 16;
+                applySize();
+              }
+            }
             renderFrame(elapsed, delta, false);
+            dirty = false;
           };
 
           const start = () => {
+            if (disposed) return;
             if (reducedMotion) {
-              renderFrame(STATIC_T, 0, true);
+              if (dirty) renderFrame(STATIC_T, 0, true);
+              dirty = false;
               return;
             }
             if (!raf && canRun()) {
@@ -1577,119 +2448,55 @@ export function ConnectionStage3D(props: StageInput) {
             }
           };
 
-          /* ---- events ---- */
-
-          const onVisibilityChange = () => {
-            if (document.hidden) stop();
-            else start();
-          };
-
-          const onPointerMove = (event: PointerEvent) => {
-            pointer.x = Math.max(
-              -1,
-              Math.min(1, (event.clientX / Math.max(1, window.innerWidth) - 0.5) * 2)
-            );
-            pointer.y = Math.max(
-              -1,
-              Math.min(1, (event.clientY / Math.max(1, window.innerHeight) - 0.5) * 2)
-            );
-          };
-
-          const onPointerDown = (event: PointerEvent) => {
-            if (event.button !== 0) return;
-            isDragging = true;
-            lastPointerX = event.clientX;
-            lastPointerY = event.clientY;
-            dragYaw = dragYawCur;
-            dragPitch = dragPitchCur;
-            try {
-              canvas.setPointerCapture(event.pointerId);
-            } catch {
-              // pointer capture is best-effort
+          repaintRef.current = () => {
+            if (disposed) return;
+            if (reducedMotion) {
+              renderFrame(STATIC_T, 0, true);
+            } else {
+              dirty = true;
+              if (!raf && canRun()) start();
             }
-            setDragged(true);
-            setDragging(true);
           };
 
-          const onDragMove = (event: PointerEvent) => {
-            if (!isDragging) return;
-            const dx = event.clientX - lastPointerX;
-            const dy = event.clientY - lastPointerY;
-            lastPointerX = event.clientX;
-            lastPointerY = event.clientY;
-            dragYaw = Math.max(-0.32, Math.min(0.32, dragYaw - dx * 0.0035));
-            dragPitch = Math.max(-0.1, Math.min(0.14, dragPitch + dy * 0.002));
-          };
-
-          const endDrag = (event: PointerEvent) => {
-            if (!isDragging) return;
-            isDragging = false;
-            try {
-              if (canvas.hasPointerCapture(event.pointerId)) {
-                canvas.releasePointerCapture(event.pointerId);
-              }
-            } catch {
-              // ignore
-            }
-            setDragging(false);
-          };
-
-          const onContextLost = (event: Event) => {
-            event.preventDefault();
-            stop();
-            fail();
-          };
-
-          let intersectionObserver: IntersectionObserver | null = null;
-          if (typeof IntersectionObserver !== "undefined") {
-            intersectionObserver = new IntersectionObserver(
-              (entries) => {
-                inView = entries[0]?.isIntersecting ?? true;
-                if (inView) start();
-                else stop();
-              },
-              { threshold: 0.01 }
-            );
-            intersectionObserver.observe(canvas);
+          // Web fonts may not be ready on the first paint: redraw signs once they settle.
+          if (typeof document !== "undefined" && document.fonts?.ready) {
+            const timeout = new Promise<void>((resolve) => {
+              window.setTimeout(resolve, 1200);
+            });
+            void Promise.race([document.fonts.ready, timeout]).then(() => {
+              if (disposed) return;
+              redrawAllLabels();
+              if (reducedMotion) renderFrame(STATIC_T, 0, true);
+              else dirty = true;
+            });
           }
 
-          const resizeObserver =
-            typeof ResizeObserver !== "undefined"
-              ? new ResizeObserver(() => scheduleResize())
-              : null;
-          resizeObserver?.observe(canvas);
-          window.addEventListener("resize", scheduleResize);
-          document.addEventListener("visibilitychange", onVisibilityChange);
-          if (canParallax) window.addEventListener("pointermove", onPointerMove, { passive: true });
-          if (canDrag) {
-            canvas.addEventListener("pointerdown", onPointerDown);
-            canvas.addEventListener("pointermove", onDragMove);
-            canvas.addEventListener("pointerup", endDrag);
-            canvas.addEventListener("pointercancel", endDrag);
-            canvas.addEventListener("lostpointercapture", endDrag);
+          applySize();
+          if (reducedMotion) {
+            renderFrame(STATIC_T, 0, true);
+          } else {
+            lastNow = performance.now();
+            renderFrame(0, 0.016, true);
           }
-          canvas.addEventListener("webglcontextlost", onContextLost, false);
-
-          resize();
+          dirty = false;
           start();
 
-          cleanup = () => {
+          cleanupScene = () => {
             stop();
-            repaintRef.current = null;
+            if (clockTimer) window.clearInterval(clockTimer);
             if (resizeRaf) cancelAnimationFrame(resizeRaf);
+            repaintRef.current = null;
+            apiRef.current = null;
             intersectionObserver?.disconnect();
             resizeObserver?.disconnect();
-            window.removeEventListener("resize", scheduleResize);
-            window.removeEventListener("pointermove", onPointerMove);
-            document.removeEventListener("visibilitychange", onVisibilityChange);
-            if (canDrag) {
-              canvas.removeEventListener("pointerdown", onPointerDown);
-              canvas.removeEventListener("pointermove", onDragMove);
-              canvas.removeEventListener("pointerup", endDrag);
-              canvas.removeEventListener("pointercancel", endDrag);
-              canvas.removeEventListener("lostpointercapture", endDrag);
+            for (const item of listened) {
+              item.target.removeEventListener(item.type, item.fn, item.opts);
             }
-            canvas.removeEventListener("webglcontextlost", onContextLost);
+            listened.length = 0;
+          };
+
+          cleanup = () => {
+            cleanupScene();
             scene.traverse((object) => {
               const withGeometry = object as Three.Mesh;
               if (withGeometry.geometry) withGeometry.geometry.dispose();
@@ -1701,18 +2508,18 @@ export function ConnectionStage3D(props: StageInput) {
               else material?.dispose();
             });
             textures.forEach((texture) => texture.dispose());
-            (Object.values(shared) as Three.BufferGeometry[]).forEach((geometry) =>
-              geometry.dispose()
-            );
+            Object.values(shared).forEach((geometry) => geometry.dispose());
             renderer.dispose();
           };
         } catch {
+          cleanupScene();
           fail();
           try {
             renderer.dispose();
           } catch {
             // renderer was already broken
           }
+          return;
         }
       })();
     };
@@ -1737,74 +2544,219 @@ export function ConnectionStage3D(props: StageInput) {
 
   return (
     <div
-      className={`trip-stage${dragged ? " is-dragged" : ""}${dragging ? " is-dragging" : ""}`}
+      ref={wrapRef}
+      className={`trip-stage${interacted ? " is-dragged" : ""}${dragging ? " is-dragging" : ""}${
+        ready ? " is-ready" : ""
+      }`}
       data-state={props.state}
       data-ready={ready ? "true" : "false"}
       data-failed={failed ? "true" : "false"}
+      data-interacted={interacted ? "true" : "false"}
       style={{ "--signal": signalHex } as CSSProperties}
-      aria-hidden="true"
+      role="application"
+      aria-label="Change Station 3D view"
+      tabIndex={0}
     >
       <div className="trip-stage__fallback" aria-hidden="true">
         <svg viewBox="0 0 800 360" preserveAspectRatio="xMidYMid slice" focusable="false">
           <defs>
             <linearGradient id="trip-stage-sky" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#050a13" />
-              <stop offset="55%" stopColor="#0a1526" />
-              <stop offset="100%" stopColor="#0d1b2f" />
+              <stop offset="0%" stopColor="#040912" />
+              <stop offset="55%" stopColor="#0a1729" />
+              <stop offset="100%" stopColor="#10223a" />
             </linearGradient>
             <radialGradient id="trip-stage-glow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="var(--signal)" stopOpacity="0.6" />
+              <stop offset="0%" stopColor="var(--signal)" stopOpacity="0.65" />
               <stop offset="100%" stopColor="var(--signal)" stopOpacity="0" />
             </radialGradient>
             <radialGradient id="trip-stage-warm" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#ffb45e" stopOpacity="0.5" />
+              <stop offset="0%" stopColor="#ffb45e" stopOpacity="0.45" />
               <stop offset="100%" stopColor="#ffb45e" stopOpacity="0" />
             </radialGradient>
+            <linearGradient id="trip-stage-horizon" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#ffb45e" stopOpacity="0" />
+              <stop offset="100%" stopColor="#ffb45e" stopOpacity="0.14" />
+            </linearGradient>
           </defs>
           <rect width="800" height="360" fill="url(#trip-stage-sky)" />
-          <rect x="0" y="150" width="800" height="46" fill="#9cb9d8" opacity="0.07" />
-          <g stroke="#3d5a7c" strokeWidth="2" fill="none" strokeLinecap="round">
-            <path d="M0 142 L400 184 L800 142" />
-            <path d="M0 156 L400 188 L800 156" />
+          <rect y="150" width="800" height="66" fill="url(#trip-stage-horizon)" />
+          <g fill="#0c1626">
+            <rect x="8" y="128" width="34" height="62" />
+            <rect x="48" y="112" width="22" height="78" />
+            <rect x="76" y="138" width="38" height="52" />
+            <rect x="226" y="124" width="26" height="66" />
+            <rect x="258" y="142" width="44" height="48" />
+            <rect x="528" y="132" width="30" height="58" />
+            <rect x="566" y="118" width="18" height="72" />
+            <rect x="742" y="126" width="40" height="64" />
+            <rect x="712" y="146" width="24" height="44" />
           </g>
-          <g stroke="#3d5a7c" strokeWidth="2.6" fill="none" strokeLinecap="round">
-            <path d="M0 318 L400 198 L800 318" />
-            <path d="M0 342 L400 202 L800 342" />
+          <g fill="#e7b46c" opacity="0.6">
+            <rect x="16" y="140" width="4" height="6" />
+            <rect x="26" y="154" width="4" height="6" />
+            <rect x="54" y="124" width="4" height="6" />
+            <rect x="84" y="148" width="4" height="6" />
+            <rect x="98" y="162" width="4" height="6" />
+            <rect x="268" y="152" width="4" height="6" />
+            <rect x="282" y="164" width="4" height="6" />
+            <rect x="538" y="144" width="4" height="6" />
+            <rect x="572" y="132" width="4" height="6" />
+            <rect x="752" y="140" width="4" height="6" />
           </g>
-          <path d="M250 196 L550 196 L720 258 L80 258 Z" fill="#223246" />
-          <path d="M250 196 L550 196 L556 203 L244 203 Z" fill="#b88947" opacity="0.7" />
-          <path d="M244 252 L712 252 L720 258 L80 258 Z" fill="#b88947" opacity="0.7" />
-          <path d="M300 224 L500 224 L520 232 L280 232 Z" fill="#33485f" opacity="0.8" />
-          <ellipse cx="210" cy="222" rx="52" ry="14" fill="url(#trip-stage-warm)" />
-          <ellipse cx="480" cy="240" rx="64" ry="17" fill="url(#trip-stage-warm)" />
+          <rect x="0" y="188" width="800" height="172" fill="#0a1220" />
+          <ellipse cx="400" cy="190" rx="360" ry="26" fill="url(#trip-stage-warm)" opacity="0.5" />
+
           <g>
-            <rect x="252" y="152" width="124" height="30" rx="4" fill="#2c476b" />
-            <rect x="364" y="158" width="24" height="22" rx="3" fill="#35547d" />
-            <rect x="268" y="160" width="12" height="9" rx="1.5" fill="#ffd49a" opacity="0.85" />
-            <rect x="286" y="160" width="12" height="9" rx="1.5" fill="#ffd49a" opacity="0.85" />
-            <rect x="304" y="160" width="12" height="9" rx="1.5" fill="#ffd49a" opacity="0.85" />
-            <rect x="322" y="160" width="12" height="9" rx="1.5" fill="#ffd49a" opacity="0.85" />
-            <rect x="252" y="178" width="124" height="4" fill="#0a1220" />
+            <rect x="30" y="106" width="168" height="84" fill="#232b3a" />
+            <rect x="24" y="184" width="180" height="8" fill="#3d516a" />
+            <polygon points="24,106 204,106 186,84 42,84" fill="#0d1624" />
+            <rect x="112" y="42" width="36" height="128" fill="#2c3444" />
+            <rect x="108" y="36" width="44" height="8" fill="#3d516a" />
+            <polygon points="112,36 148,36 138,22 122,22" fill="#0d1624" />
+            <rect x="130" y="10" width="3" height="14" fill="#3d516a" />
+            <circle cx="130" cy="62" r="13" fill="#0d1624" stroke="#c79a5c" strokeWidth="3" />
+            <path d="M130 62 L130 53 M130 62 L137 65" stroke="#ffe4b6" strokeWidth="2.2" strokeLinecap="round" fill="none" />
+            <rect x="104" y="82" width="52" height="9" fill="#3d516a" />
+            <rect x="106" y="83" width="48" height="7" fill="#d9a45a" opacity="0.55" />
+            <g fill="#ffbf72" opacity="0.9">
+              <rect x="44" y="126" width="10" height="18" rx="5" />
+              <rect x="66" y="126" width="10" height="18" rx="5" />
+              <rect x="88" y="126" width="10" height="18" rx="5" />
+              <rect x="166" y="126" width="10" height="18" rx="5" />
+              <rect x="182" y="126" width="10" height="18" rx="5" />
+              <rect x="46" y="94" width="9" height="13" rx="4" />
+              <rect x="168" y="94" width="9" height="13" rx="4" />
+            </g>
+            <rect x="114" y="128" width="32" height="56" fill="#0a1420" />
+            <rect x="118" y="132" width="24" height="10" fill="#ffbf72" opacity="0.74" />
           </g>
+
           <g>
-            <rect x="436" y="232" width="150" height="36" rx="5" fill="#28405f" />
-            <rect x="574" y="239" width="30" height="26" rx="3" fill="#2f4a6d" />
-            <rect x="454" y="241" width="14" height="10" rx="1.5" fill="#f2c784" opacity="0.85" />
-            <rect x="476" y="241" width="14" height="10" rx="1.5" fill="#f2c784" opacity="0.85" />
-            <rect x="498" y="241" width="14" height="10" rx="1.5" fill="#f2c784" opacity="0.85" />
-            <rect x="520" y="241" width="14" height="10" rx="1.5" fill="#f2c784" opacity="0.85" />
-            <rect x="436" y="263" width="150" height="5" fill="#0a1220" />
+            <rect x="198" y="120" width="330" height="10" fill="#2a3648" />
+            <rect x="198" y="136" width="330" height="5" fill="#1a2536" />
+            <g stroke="#2a3648" strokeWidth="3" fill="none">
+              <path d="M200 120 L216 104 L232 120 L248 104 L264 120 L280 104 L296 120 L312 104 L328 120 L344 104 L360 120 L376 104 L392 120 L408 104 L424 120 L440 104 L456 120 L472 104 L488 120 L504 104 L520 120" />
+            </g>
+            <g fill="#2a3648">
+              <rect x="206" y="136" width="6" height="112" />
+              <rect x="330" y="136" width="6" height="112" />
+              <rect x="452" y="136" width="6" height="112" />
+              <rect x="514" y="136" width="6" height="112" />
+            </g>
+            <rect x="198" y="104" width="332" height="5" fill="#0d1624" />
+            <g fill="#ffc47c" opacity="0.85">
+              <rect x="220" y="125" width="20" height="7" />
+              <rect x="252" y="125" width="20" height="7" />
+              <rect x="284" y="125" width="20" height="7" />
+              <rect x="316" y="125" width="20" height="7" />
+              <rect x="348" y="125" width="20" height="7" />
+              <rect x="380" y="125" width="20" height="7" />
+              <rect x="412" y="125" width="20" height="7" />
+              <rect x="444" y="125" width="20" height="7" />
+              <rect x="476" y="125" width="20" height="7" />
+            </g>
           </g>
+
+          <g stroke="#2c3b50" strokeWidth="3" fill="none" strokeLinecap="round">
+            <path d="M276 54 L276 262" />
+            <path d="M276 68 L322 74" />
+            <path d="M598 48 L598 268" />
+            <path d="M598 62 L554 68" />
+            <path d="M0 64 Q300 92 800 60" strokeWidth="1.4" />
+            <path d="M0 80 Q300 104 800 76" strokeWidth="1.4" />
+            <path d="M0 86 Q300 110 800 82" strokeWidth="2" stroke="#1f2c40" />
+          </g>
+          <g stroke="#1b2638" strokeWidth="2.2" fill="none">
+            <path d="M0 190 L800 190" />
+            <path d="M0 216 L800 208" />
+            <path d="M0 262 L800 250" />
+            <path d="M0 300 L800 286" />
+          </g>
+
           <g>
-            <rect x="676" y="128" width="7" height="176" fill="#0c1420" />
-            <rect x="626" y="88" width="72" height="5" fill="#0c1420" />
-            <rect x="650" y="90" width="34" height="80" rx="5" fill="#05090f" stroke="#22344c" strokeWidth="1.5" />
-            <circle cx="667" cy="106" r="22" fill="url(#trip-stage-glow)" />
-            <circle cx="667" cy="106" r="8" fill="var(--signal)" />
-            <circle cx="667" cy="127" r="6" fill="#ffc95c" opacity="0.22" />
-            <circle cx="667" cy="146" r="6" fill="#45e0a4" opacity="0.22" />
-            <ellipse cx="667" cy="306" rx="70" ry="16" fill="url(#trip-stage-glow)" opacity="0.6" />
+            <polygon points="268,192 548,184 566,214 250,224" fill="#243449" />
+            <polygon points="252,220 564,210 566,218 250,228" fill="#b88947" opacity="0.7" />
+            <polygon points="272,184 548,177 548,184 268,192" fill="#3d516a" opacity="0.7" />
+            <rect x="290" y="166" width="180" height="7" fill="#0d1624" />
+            <path d="M292 166 L296 148 L464 146 L468 166 Z" fill="#131f30" />
+            <path d="M292 166 L380 136 L468 166" fill="none" stroke="#3d516a" strokeWidth="2.5" />
+            <rect x="300" y="166" width="5" height="26" fill="#2a3648" />
+            <rect x="360" y="164" width="5" height="28" fill="#2a3648" />
+            <rect x="440" y="162" width="5" height="30" fill="#3d516a" />
+            <ellipse cx="330" cy="196" rx="40" ry="8" fill="url(#trip-stage-warm)" />
+            <ellipse cx="430" cy="196" rx="40" ry="8" fill="url(#trip-stage-warm)" />
           </g>
+
+          <g>
+            <path d="M300 128 L530 122 Q548 122 554 136 L556 152 L300 156 Z" fill="#2c476b" />
+            <path d="M300 128 L530 122 Q544 122 550 130 L300 136 Z" fill="#0c1420" />
+            <rect x="310" y="139" width="16" height="10" fill="#ffd49a" opacity="0.92" />
+            <rect x="334" y="139" width="16" height="10" fill="#ffd49a" opacity="0.92" />
+            <rect x="358" y="139" width="16" height="10" fill="#b98a52" opacity="0.9" />
+            <rect x="382" y="139" width="16" height="10" fill="#ffd49a" opacity="0.92" />
+            <rect x="406" y="138" width="16" height="10" fill="#ffd49a" opacity="0.92" />
+            <rect x="430" y="138" width="16" height="10" fill="#ffd49a" opacity="0.92" />
+            <rect x="454" y="138" width="16" height="10" fill="#ffd49a" opacity="0.92" />
+            <rect x="478" y="137" width="16" height="10" fill="#0a1220" />
+            <rect x="502" y="137" width="16" height="10" fill="#ffd49a" opacity="0.92" />
+            <rect x="300" y="151" width="256" height="3" fill="#9a7640" opacity="0.85" />
+            <rect x="330" y="156" width="176" height="8" fill="#05090f" />
+            <g fill="#05090f">
+              <rect x="344" y="160" width="30" height="8" />
+              <rect x="430" y="160" width="30" height="8" />
+            </g>
+            <circle cx="550" cy="144" r="12" fill="url(#trip-stage-warm)" />
+            <rect x="548" y="139" width="7" height="9" rx="2" fill="#fff1d6" />
+          </g>
+
+          <g>
+            <path d="M388 246 L644 236 Q662 236 668 250 L670 266 L388 276 Z" fill="#263a5e" />
+            <path d="M388 246 L644 236 Q658 236 664 244 L388 254 Z" fill="#0c1420" />
+            <rect x="400" y="255" width="16" height="10" fill="#f2c784" opacity="0.9" />
+            <rect x="424" y="255" width="16" height="10" fill="#f2c784" opacity="0.9" />
+            <rect x="448" y="254" width="16" height="10" fill="#d2a368" opacity="0.9" />
+            <rect x="472" y="254" width="16" height="10" fill="#f2c784" opacity="0.9" />
+            <rect x="496" y="253" width="16" height="10" fill="#0a1220" />
+            <rect x="520" y="253" width="16" height="10" fill="#f2c784" opacity="0.9" />
+            <rect x="544" y="252" width="16" height="10" fill="#f2c784" opacity="0.9" />
+            <rect x="568" y="252" width="16" height="10" fill="#f2c784" opacity="0.9" />
+            <rect x="592" y="251" width="16" height="10" fill="#f2c784" opacity="0.9" />
+            <rect x="616" y="250" width="16" height="10" fill="#f2c784" opacity="0.9" />
+            <rect x="388" y="268" width="282" height="3" fill="#9a7640" opacity="0.85" />
+            <rect x="408" y="276" width="190" height="8" fill="#05090f" />
+            <g fill="#05090f">
+              <rect x="428" y="280" width="30" height="8" />
+              <rect x="520" y="280" width="30" height="8" />
+            </g>
+            <circle cx="666" cy="256" r="13" fill="url(#trip-stage-warm)" />
+            <rect x="663" y="251" width="7" height="9" rx="2" fill="#fff1d6" />
+            <g fill="#ff5a70" opacity="0.74">
+              <rect x="388" y="258" width="4" height="5" />
+              <rect x="388" y="266" width="4" height="5" />
+            </g>
+          </g>
+
+          <g>
+            <rect x="686" y="110" width="7" height="160" fill="#0c1420" />
+            <rect x="678" y="264" width="23" height="8" fill="#0a121e" />
+            <rect x="640" y="74" width="88" height="5" fill="#0c1420" />
+            <rect x="660" y="76" width="34" height="84" rx="5" fill="#05090f" stroke="#22344c" strokeWidth="1.5" />
+            <rect x="657" y="98" width="40" height="5" fill="#05090f" />
+            <rect x="657" y="131" width="40" height="5" fill="#05090f" />
+            <rect x="657" y="163" width="40" height="5" fill="#05090f" />
+            <circle cx="677" cy="92" r="20" fill="url(#trip-stage-glow)" />
+            <circle cx="677" cy="92" r="7.5" fill="var(--signal)" />
+            <circle cx="677" cy="124" r="6" fill="#ffc95c" opacity="0.22" />
+            <circle cx="677" cy="156" r="6" fill="#45e0a4" opacity="0.22" />
+            <ellipse cx="677" cy="300" rx="74" ry="15" fill="url(#trip-stage-glow)" opacity="0.55" />
+          </g>
+
+          <g fill="#ffb45e">
+            <circle cx="360" cy="150" r="3.2" opacity="0.9" />
+            <circle cx="470" cy="146" r="3.2" opacity="0.9" />
+          </g>
+          <ellipse cx="360" cy="154" rx="26" ry="14" fill="url(#trip-stage-warm)" opacity="0.7" />
+          <ellipse cx="470" cy="150" rx="26" ry="14" fill="url(#trip-stage-warm)" opacity="0.7" />
         </svg>
       </div>
 
@@ -1816,60 +2768,42 @@ export function ConnectionStage3D(props: StageInput) {
         aria-hidden="true"
       />
 
-      <div className="trip-stage__labels" aria-hidden="true">
-        <span
-          className="trip-stage__tag"
-          ref={(el) => {
-            tagRefs.current[0] = el;
-          }}
-        >
-          {props.leg1TrainNo}
-        </span>
-        <span
-          className="trip-stage__tag"
-          ref={(el) => {
-            tagRefs.current[1] = el;
-          }}
-        >
-          {props.leg2TrainNo}
-        </span>
-        <span
-          className="trip-stage__tag"
-          ref={(el) => {
-            tagRefs.current[2] = el;
-          }}
-        >
-          {props.stationCode}
-          {props.platformChip && (
-            <span className="trip-stage__tag-chip"> {props.platformChip}</span>
-          )}
-        </span>
-        {props.slackText && (
-          <span
-            className="trip-stage__tag trip-stage__tag--slack"
-            ref={(el) => {
-              tagRefs.current[3] = el;
-            }}
-          >
-            {props.slackText}
-          </span>
-        )}
-        {props.walkText && (
-          <span
-            className="trip-stage__tag trip-stage__tag--walk"
-            ref={(el) => {
-              tagRefs.current[4] = el;
-            }}
-          >
-            {props.walkText}
-          </span>
-        )}
-      </div>
-
       <div className="trip-stage__scrim" aria-hidden="true" />
+
       <p className="trip-stage__hint" aria-hidden="true">
-        Drag to look around
+        {coarse
+          ? "Drag to orbit \u00b7 pinch or +/\u2212 to zoom"
+          : "Drag to orbit \u00b7 Ctrl/\u2318 + scroll or +/\u2212 to zoom"}
       </p>
+
+      <div className="trip-stage__controls" role="group" aria-label="3D view controls">
+        <button
+          type="button"
+          className="trip-stage__btn"
+          aria-label="Zoom out"
+          disabled={!zoomBounds.canOut}
+          onClick={() => apiRef.current?.zoomOut()}
+        >
+          {"\u2212"}
+        </button>
+        <button
+          type="button"
+          className="trip-stage__btn"
+          aria-label="Zoom in"
+          disabled={!zoomBounds.canIn}
+          onClick={() => apiRef.current?.zoomIn()}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="trip-stage__btn trip-stage__btn--reset"
+          aria-label="Reset view"
+          onClick={() => apiRef.current?.reset()}
+        >
+          Reset view
+        </button>
+      </div>
     </div>
   );
 }
