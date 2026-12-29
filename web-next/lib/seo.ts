@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { SITE_LOCALE, SITE_NAME, SITE_URL, absoluteUrl } from "./site";
+import { SITE_LOCALE, SITE_NAME, absoluteUrl } from "./site";
 
 export const OG_IMAGE = {
   url: "/og.png",
@@ -13,7 +13,7 @@ export interface PageMetaInput {
   /** Page title without the brand suffix; the brand is appended once. */
   title: string;
   description: string;
-  /** Site-relative canonical path, e.g. "/demo/". */
+  /** Site-relative canonical path, e.g. "/how-it-works/". */
   path: string;
   /** Set for the home page, whose title already contains "Fog Mode". */
   brandInTitle?: boolean;
@@ -87,7 +87,7 @@ export function webApplicationJsonLd(input: { name: string; description: string;
     description: input.description,
     applicationCategory: "UtilitiesApplication",
     operatingSystem: "Any modern web browser",
-    browserRequirements: "Requires JavaScript for the interactive replay and trip form.",
+    browserRequirements: "Requires JavaScript for live connection checks.",
     isAccessibleForFree: true,
     offers: { "@type": "Offer", price: "0", priceCurrency: "INR" },
     inLanguage: "en-IN",
@@ -151,20 +151,5 @@ export function techArticleJsonLd(input: {
     keywords: input.keywords.join(", "),
     author: { "@type": "Organization", name: SITE_NAME, url: absoluteUrl("/") },
     publisher: { "@type": "Organization", name: SITE_NAME, url: absoluteUrl("/") },
-  };
-}
-
-export function itemListJsonLd(input: { name: string; items: Array<{ name: string; path: string }> }) {
-  return {
-    "@context": CONTEXT,
-    "@type": "ItemList",
-    name: input.name,
-    numberOfItems: input.items.length,
-    itemListElement: input.items.map((item, index) => ({
-      "@type": "ListItem",
-      position: index + 1,
-      name: item.name,
-      url: absoluteUrl(item.path),
-    })),
   };
 }

@@ -1,5 +1,6 @@
-import type { Metadata, Viewport } from "next";
+﻿import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { Inter, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -12,6 +13,18 @@ import {
   SITE_NAME,
   SITE_URL,
 } from "@/lib/site";
+
+const bodyFont = Inter({
+  subsets: ["latin"],
+  variable: "--font-body",
+  display: "swap",
+});
+
+const displayFont = Space_Grotesk({
+  subsets: ["latin"],
+  variable: "--font-display",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -44,8 +57,6 @@ export const metadata: Metadata = {
     description: SITE_DEFAULT_DESCRIPTION,
     images: [OG_IMAGE.url],
   },
-  // app/icon.svg is picked up by the file convention; listed here too so the
-  // link is explicit in <head> (no external fetch, no font requests).
   icons: {
     icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
     shortcut: [{ url: "/icon.svg", type: "image/svg+xml" }],
@@ -57,14 +68,14 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#f4f6f8",
-  colorScheme: "light",
+  themeColor: "#0a1220",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html lang="en-IN">
-      <body>
+      <body className={`${displayFont.variable} ${bodyFont.variable}`}>
         <a className="skip-link" href="#main">
           Skip to content
         </a>

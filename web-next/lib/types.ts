@@ -1,46 +1,10 @@
-// Shared types for the Fog Mode web client. Shapes mirror the frozen API
-// contract (docs/PLAN.md); fields marked optional are tolerated extensions.
+// Shared types for the Fog Mode web client. Shapes mirror the live API
+// contract (POST /api/assess and the engine Decision JSON v1).
 
 export type RiskState = "SAFE" | "WATCH" | "AT_RISK" | "MISSED" | "UNKNOWN";
 export type Basis = "measured" | "inferred" | "guessed";
 export type ProvenanceLabel = "LIVE" | "REPLAY" | "SIMULATED";
-export type BackendKind = "api" | "mock";
 export type AlternativeStatus = "catchable" | "cant_make_it";
-
-/* ---------- /api/meta and /api/demo ---------- */
-
-export interface HonestyRow {
-  claim: string;
-  basis: Basis;
-  source: string;
-}
-
-export interface PresetSummary {
-  id: string;
-  title: string;
-  blurb: string;
-}
-
-export interface MetaResponse {
-  region: string;
-  fogSeason: string;
-  presets: PresetSummary[];
-  honesty: HonestyRow[];
-}
-
-export interface DemoPreset extends PresetSummary {
-  tripId?: string;
-  token?: string;
-  /** Optional presentation hint (set by the embedded fixtures). */
-  dataAgeHint?: string;
-  /** Optional tag such as "Edge case" (set by the embedded fixtures). */
-  tag?: string;
-}
-
-export interface DemoResponse {
-  presets: DemoPreset[];
-  honesty: HonestyRow[];
-}
 
 /* ---------- Decision JSON ---------- */
 
@@ -73,18 +37,18 @@ export interface NextService {
   dep: string | number;
   pMake: number;
   bufferMin: number;
-  platform?: string;
+  platform?: string | number;
   platformTentative?: boolean;
 }
 
-/** A later candidate shown in the Next services card (up to 3). */
+/** A later candidate shown in the Next trains card (up to 3). */
 export interface Alternative {
   trainNo: string;
   dep: string | number;
   pMake: number;
   status: AlternativeStatus;
   bufferMin: number;
-  platform?: string;
+  platform?: string | number;
   platformTentative?: boolean;
   name?: string;
 }
@@ -92,9 +56,10 @@ export interface Alternative {
 export interface ProvenanceSource {
   name: string;
   /** ISO-8601 UTC timestamp string, epoch seconds, or null when unknown. */
-  at: string | number | null;
-  ageSec: number;
+  at?: string | number | null;
+  ageSec?: number;
   basis: Basis;
+  note?: string;
 }
 
 export interface Provenance {
@@ -142,7 +107,7 @@ export interface TripPriors {
   fog?: FogPrior;
 }
 
-/** Optional trip metadata carried alongside a decision. */
+/** Optional trip metadata used by formatting helpers. */
 export interface TripInfo {
   id?: string;
   title?: string;
@@ -174,72 +139,54 @@ export interface Decision {
   priors?: TripPriors;
 }
 
-/* ---------- API payloads ---------- */
+/* ---------- POST /api/assess ---------- */
 
-export interface CreateTripLegInput {
+export interface AssessLegInput {
   trainNo: string;
   from: string;
   to: string;
-  departureDate: string;
-  departureTime: string;
+  /** Boarding date at this leg's `from` station, YYYY-MM-DD. */
+  date: string;
 }
 
-export interface CreateTripInput {
-  legs: [CreateTripLegInput, CreateTripLegInput];
+export interface AssessTripLeg {
+  trainNo: string;
+  name: string | null;
+  from: string;
+  fromName: string | null;
+  to: string;
+  toName: string | null;
+  /** Epoch seconds. */
+  schedDep: number | null;
+  /** Epoch seconds. */
+  schedArr: number | null;
+  platform: number | null;
+  delayMin: number | null;
+}
+
+export interface AssessTrip {
+  title: string;
   changeStation: string;
-  walkSec?: number;
-  platform?: string;
+  changeStationName: string | null;
+  changePlatform: number | null;
+  changePlatformTentative: boolean;
+  walkSec: number | null;
+  legs: [AssessTripLeg, AssessTripLeg];
 }
 
-export interface CreateTripResponse {
-  id: string;
-  token: string;
-}
-
-export interface TripResponse {
-  trip?: TripInfo;
+export interface AssessResponse {
+  ok: boolean;
+  /** Epoch seconds. */
+  assessedAt: number;
+  /** Epoch seconds. */
+  nextCheckAt: number;
+  refreshed: boolean;
+  trip: AssessTrip;
   decision: Decision;
-}
-
-export interface TimelineEvent {
-  seq: number;
-  atSec: number;
-  decision: Decision;
-}
-
-export interface TimelineResponse {
-  events: TimelineEvent[];
-}
-
-export interface ReplayResponse {
-  id: string;
-  scenario: string;
-  label: string;
 }
 
 export interface ApiErrorBody {
   field?: string;
   code: string;
   message: string;
-}
-
-/* ---------- Client-side view models ---------- */
-
-/** A trip opened in the UI, whether from the live API or embedded fixtures. */
-export interface OpenedTrip {
-  /** Unique id for this open (replay resets key off it). */
-  uid: string;
-  id: string;
-  token: string;
-  title: string;
-  scenarioId: string;
-  backend: BackendKind;
-  /** True only for trips created through the form in this session. */
-  createdLive: boolean;
-  ticks: Decision[];
-  /** Timeline event timestamps: epoch seconds or offset seconds; null if unknown. */
-  tickAt: Array<number | null>;
-  trip?: TripInfo | null;
-  /** Shown when a live call failed and an embedded fixture was used instead. */
-  note?: string;
 }

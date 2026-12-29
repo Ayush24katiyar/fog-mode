@@ -2,7 +2,6 @@ import type {
   Alternative,
   Basis,
   Decision,
-  OpenedTrip,
   ProvenanceLabel,
   RiskState,
   TripInfo,
@@ -252,7 +251,7 @@ export function isStaleDecision(decision: Decision): boolean {
 export function latestUpdateAgeSec(decision: Decision): number {
   const ages = (decision.provenance?.sources ?? [])
     .map((source) => source.ageSec)
-    .filter((age) => typeof age === "number" && Number.isFinite(age));
+    .filter((age): age is number => typeof age === "number" && Number.isFinite(age));
   if (ages.length === 0) return decision.parts?.staleSec ?? 0;
   return Math.min(...ages);
 }
@@ -335,10 +334,6 @@ export function getNextServices(decision: Decision): NextServiceItem[] {
     }
     return item;
   });
-}
-
-export function getTripInfo(decision: Decision, opened?: OpenedTrip | null): TripInfo | undefined {
-  return decision.trip ?? opened?.trip ?? undefined;
 }
 
 export interface PriorChips {
@@ -502,9 +497,4 @@ export function tripDateLabel(trip?: TripInfo | null): string | null {
   const iso = leg2?.departureDate ?? leg1?.departureDate ?? leg2?.arrivalDate ?? null;
   if (!iso) return null;
   return formatISTShortDate(`${iso}T00:00:00+05:30`) ?? iso;
-}
-
-export function openedTripLabel(opened: OpenedTrip): ProvenanceLabel {
-  const last = opened.ticks[opened.ticks.length - 1];
-  return last?.provenance?.label ?? "SIMULATED";
 }

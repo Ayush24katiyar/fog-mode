@@ -1,47 +1,51 @@
 import Link from "next/link";
-import { SITE_TAGLINE } from "@/lib/site";
 
-const NAV = [
-  { href: "/demo/", label: "Demo" },
-  { href: "/scenarios/", label: "Scenarios" },
-  { href: "/how-it-works/", label: "How it works" },
-  { href: "/honesty/", label: "Honesty" },
-] as const;
-
-/** Brand mark: three fog bars over a navy tile (same mark as the app icon). */
+/** Brand mark: an amber signal lamp glowing over three ice-blue fog bars. */
 export function BrandMark() {
   return (
     <svg viewBox="0 0 32 32" width="32" height="32" focusable="false" role="presentation" aria-hidden="true">
-      <rect width="32" height="32" rx="9" fill="currentColor" />
-      <path d="M8 11h16M6 16h20M10 21h12" stroke="#f4f6f8" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+      <defs>
+        <radialGradient id="fog-lamp-glow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#ffd79a" stopOpacity="1" />
+          <stop offset="45%" stopColor="#ffb45e" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#ffb45e" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="32" height="32" rx="9" fill="#0e1826" />
+      <rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="none" stroke="#a0c2e8" strokeOpacity="0.28" />
+      <path
+        d="M8 20.5h16M6 24h20M10 27.5h12"
+        stroke="#7fd1ff"
+        strokeOpacity="0.4"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        fill="none"
+      />
+      <circle cx="16" cy="11" r="7.5" fill="url(#fog-lamp-glow)" />
+      <circle cx="16" cy="11" r="2.2" fill="#ffc978" />
     </svg>
   );
 }
 
-/**
- * Global site header (server component): real links so every page is
- * crawlable without JavaScript. The demo's own controls live in /demo.
- */
+/** Global site header (server component): real links so every page is crawlable without JavaScript. */
 export function SiteHeader() {
   return (
-    <header className="site-header">
-      <div className="site-header__wrap">
-        <div className="site-header__top">
-          <Link href="/" className="brand" aria-label="Fog Mode — home">
-            <span className="brand__mark" aria-hidden="true">
+    <header className="night-header">
+      <div className="night-header__wrap">
+        <div className="night-header__top">
+          <Link href="/" className="night-brand" aria-label="Fog Mode — home">
+            <span className="night-brand__mark" aria-hidden="true">
               <BrandMark />
             </span>
-            <span className="brand__name">Fog Mode</span>
+            <span className="night-brand__name">Fog Mode</span>
           </Link>
-          <nav className="site-nav" aria-label="Primary">
-            {NAV.map((item) => (
-              <Link key={item.href} href={item.href}>
-                {item.label}
-              </Link>
-            ))}
+          <nav className="night-nav" aria-label="Primary">
+            <Link href="/how-it-works/">How it works</Link>
+            <Link href="/#check" className="night-nav__cta">
+              Check a connection
+            </Link>
           </nav>
         </div>
-        <p className="site-header__tagline">{SITE_TAGLINE}</p>
       </div>
     </header>
   );

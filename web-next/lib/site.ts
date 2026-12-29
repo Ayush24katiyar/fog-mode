@@ -10,11 +10,11 @@ export const SITE_LOCALE = "en_IN";
 
 export const SITE_TAGLINE = "Two trains. One connection. No fog.";
 export const SITE_POSITIONING =
-  "Fog Mode tells you plainly when it does not know whether your connection is safe.";
+  "Enter both legs of your journey. Fog Mode watches your first train, works out whether you'll make the change, and shows the trains you can still catch.";
 
-export const SITE_DEFAULT_TITLE = "Fog Mode — will you make your connecting train in the fog?";
+export const SITE_DEFAULT_TITLE = "Fog Mode — Will you make your connecting train?";
 export const SITE_DEFAULT_DESCRIPTION =
-  "Two trains home, the first late in winter fog. Fog Mode shows whether you'll make the connection, the next trains you can catch, and when it doesn't know yet.";
+  "Enter both legs of a two-train journey. Fog Mode watches your first train, estimates whether you'll make the connection, and shows the trains you can still catch.";
 
 export const SITE_KEYWORDS = [
   "Fog Mode",
@@ -32,18 +32,7 @@ export const SITE_KEYWORDS = [
 export const SITE_DISCLAIMER =
   "Fog Mode is a decision aid, not a guarantee. Data can be late or missing; platforms change. Always check station displays.";
 
-export const SITE_AFFILIATION =
-  "Not affiliated with Indian Railways / IRCTC / NTES.";
-
-export const INVARIANTS = [
-  "Stale feed data never raises AT_RISK",
-  "AT_RISK clears only on fresh evidence",
-  "Screen colour is never the only signal",
-  "Every number in this text comes from the engine",
-] as const;
-
-/** The invariant footer, rendered verbatim on every page. */
-export const INVARIANT_FOOTER = INVARIANTS.join(" · ");
+export const SITE_AFFILIATION = "Independent project. Not affiliated with Indian Railways, CRIS, IRCTC or NTES.";
 
 /** Resolves a site-relative path against SITE_URL. */
 export function absoluteUrl(path = "/"): string {

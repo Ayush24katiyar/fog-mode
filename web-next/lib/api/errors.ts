@@ -1,6 +1,6 @@
 import type { ApiErrorBody } from "../types";
 
-/** An error response from the Fog Mode API (or the embedded mock validator). */
+/** An error response from the Fog Mode API. */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -15,10 +15,15 @@ export class ApiError extends Error {
   }
 }
 
-/** Thrown internally when the real API cannot be reached or returns non-JSON. */
+export type UnavailableReason = "network" | "timeout" | "aborted" | "parse";
+
+/** Typed network/transport error: the Fog Mode API could not be reached or answered badly. */
 export class UnavailableError extends Error {
-  constructor(message = "Fog Mode API unavailable") {
+  readonly reason: UnavailableReason;
+
+  constructor(message = "Fog Mode API unavailable", reason: UnavailableReason = "network") {
     super(message);
     this.name = "UnavailableError";
+    this.reason = reason;
   }
 }
