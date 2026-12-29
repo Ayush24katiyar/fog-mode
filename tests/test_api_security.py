@@ -5,8 +5,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from app import trips as trips_mod
 from app.main import app
-from app.store import reset_store
+from app.store import get_store, reset_store
 from app.worker import alert as alert_worker
 from app.worker import evaluate as evaluate_worker
 
@@ -77,7 +78,7 @@ def test_railradar_key_never_appears_in_responses_or_logs(client, monkeypatch, c
     sweep = evaluate_worker.handler({"source": "scheduler", "now": 2_000_000.0})
     assert sweep["ok"] is True
     alert_result = alert_worker.handler(
-        {"tripId": "demo-fog-morning-ndls", "force": True, "now": 2_000_000.0}
+        {"tripId": trip_id, "force": True, "now": 2_000_000.0}
     )
     assert alert_result["ok"] is True
 
@@ -106,17 +107,24 @@ def test_railradar_key_never_appears_in_responses_or_logs(client, monkeypatch, c
 def test_token_never_logged_by_alert_worker_body(client, monkeypatch, caplog):
     # Log-only alert includes the manage link in the body; only the subject is logged.
     monkeypatch.setenv("PUBLIC_WEB_URL", "https://fogmode.example")
-    demo_token = "demo-fog-morning-ndls-7Qk3v9Xr2mT8pLw4zNc6"
-    client.get("/api/demo")
+    user_token = "user-token-7Qk3v9Xr2mT8pLw4zNc6"
+    trips_mod.seed_replay_trip(
+        get_store(),
+        trip_id="trip-fog-morning",
+        token=user_token,
+        scenario_id="fog-morning-ndls",
+        now=1_999_900.0,
+        is_demo=False,
+    )
     result = alert_worker.handler(
-        {"tripId": "demo-fog-morning-ndls", "state": "AT_RISK", "prevState": "SAFE",
+        {"tripId": "trip-fog-morning", "state": "AT_RISK", "prevState": "SAFE",
          "force": True, "now": 2_000_000.0}
     )
     assert result == {"ok": True, "sent": False, "reason": "log_only"}
     app_log_text = "\n".join(
         record.getMessage() for record in caplog.records if record.name.startswith("fogmode")
     )
-    assert demo_token not in app_log_text
+    assert user_token not in app_log_text
     assert "connection at risk" in app_log_text
 
 

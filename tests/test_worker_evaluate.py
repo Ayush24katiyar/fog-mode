@@ -90,7 +90,7 @@ def test_first_sweep_at_seed_time_has_nothing_due(memory_store, sns):
     assert sns.published == []
 
 
-def test_sweep_advances_due_replay_ticks_and_alerts_once_per_transition(memory_store, sns):
+def test_sweep_advances_due_demo_replay_ticks_without_alerting(memory_store, sns):
     trips_mod.ensure_demo_trips(memory_store, T0)
 
     # At +120s: fog-morning tick1 (WATCH), howrah ticks1-2 (AT_RISK, AT_RISK),
@@ -99,23 +99,21 @@ def test_sweep_advances_due_replay_ticks_and_alerts_once_per_transition(memory_s
     assert result["ok"] is True
     assert result["scanned"] == 4
     assert result["evaluated"] == 5  # howrah 2 + fog 1 + stale-feed 1 + both-legs-late 1
-    assert result["alerts"] == 4
+    assert result["alerts"] == 0
     assert result["conflicts"] == 0
     assert result["errors"] == []
-    assert len(sns.published) == 4
+    assert sns.published == []
 
     fog_trip = memory_store.get_trip("demo-fog-morning-ndls")
     fog_mem = memory_store.get_memory("demo-fog-morning-ndls")
     assert fog_trip["state"] == "WATCH"
     assert fog_trip["tickIndex"] == 2
     assert fog_trip["dueAt"] == T0 + 240
-    fog_start = replay.scenario_replay("fog-morning-ndls").start_at
     howrah_start = replay.scenario_replay("tight-change-howrah").start_at
     assert fog_mem["state"] == "WATCH"
     assert fog_mem["evidenceSeq"] == 2
-    assert fog_mem["lastAlertState"] == "WATCH"
-    # Alert markers are stamped on the scenario clock (the engine tick time).
-    assert fog_mem["lastAlertAt"] == fog_start + 120
+    assert fog_mem.get("lastAlertState") is None
+    assert fog_mem.get("lastAlertAt") is None
     assert fog_mem["lastDecision"]["state"] == "WATCH"
     assert fog_mem["lastDecision"] == replay.scenario_replay("fog-morning-ndls").ticks[1].decision.model_dump(
         by_alias=True, mode="json"
@@ -127,8 +125,9 @@ def test_sweep_advances_due_replay_ticks_and_alerts_once_per_transition(memory_s
     assert howrah_trip["tickIndex"] == 3
     assert howrah_trip["dueAt"] == T0 + 240
     assert howrah_mem["evidenceSeq"] == 3
-    assert howrah_mem["lastAlertState"] == "AT_RISK"
-    assert howrah_mem["lastAlertAt"] == howrah_start + 60
+    assert howrah_mem.get("lastAlertState") is None
+    assert howrah_mem.get("lastAlertAt") is None
+    assert howrah_start > 0
 
     # last-train-home's first tick is at +300s: untouched.
     last_trip = memory_store.get_trip("demo-last-train-home")
@@ -140,17 +139,64 @@ def test_sweep_advances_due_replay_ticks_and_alerts_once_per_transition(memory_s
     assert duplicate["scanned"] == 0
     assert duplicate["evaluated"] == 0
     assert duplicate["alerts"] == 0
-    assert len(sns.published) == 4
-
-    subjects = [message["Subject"] for message in sns.published]
-    assert any("connection at risk · HWH" in subject for subject in subjects)
-    assert any("connection at risk · BSB" in subject for subject in subjects)
-    assert any("connection is tight · NDLS" in subject for subject in subjects)
-    assert any("connection is tight · CNB" in subject for subject in subjects)
-    assert all("you will miss" not in message["Message"].lower() for message in sns.published)
+    assert sns.published == []
 
 
-def test_full_sweep_matches_expected_states_for_all_scenarios_without_double_alerts(
+def test_non_demo_replay_sweep_alerts_once_per_transition(memory_store, sns):
+    trips_mod.seed_replay_trip(
+        memory_store,
+        trip_id="r-fog",
+        token="tok",
+        scenario_id="fog-morning-ndls",
+        now=T0,
+        is_demo=False,
+    )
+    trips_mod.seed_replay_trip(
+        memory_store,
+        trip_id="r-howrah",
+        token="tok",
+        scenario_id="tight-change-howrah",
+        now=T0,
+        is_demo=False,
+    )
+
+    result = worker.handler({"source": "scheduler", "now": T0 + 120})
+    assert result["ok"] is True
+    assert result["scanned"] == 2
+    assert result["evaluated"] == 3  # fog tick1 + howrah ticks1-2
+    assert result["alerts"] == 2
+    assert result["conflicts"] == 0
+    assert result["errors"] == []
+    assert len(sns.published) == 2
+
+    fog_trip = memory_store.get_trip("r-fog")
+    fog_mem = memory_store.get_memory("r-fog")
+    assert fog_trip["state"] == "WATCH"
+    assert fog_trip["tickIndex"] == 2
+    assert fog_trip["dueAt"] == T0 + 240
+    fog_start = replay.scenario_replay("fog-morning-ndls").start_at
+    assert fog_mem["state"] == "WATCH"
+    assert fog_mem["evidenceSeq"] == 2
+    assert fog_mem["lastAlertState"] == "WATCH"
+    assert fog_mem["lastAlertAt"] == fog_start + 120
+
+    howrah_trip = memory_store.get_trip("r-howrah")
+    howrah_mem = memory_store.get_memory("r-howrah")
+    assert howrah_trip["state"] == "AT_RISK"
+    assert howrah_trip["tickIndex"] == 3
+    assert howrah_trip["dueAt"] == T0 + 240
+    howrah_start = replay.scenario_replay("tight-change-howrah").start_at
+    assert howrah_mem["evidenceSeq"] == 3
+    assert howrah_mem["lastAlertState"] == "AT_RISK"
+    assert howrah_mem["lastAlertAt"] == howrah_start + 60
+
+    duplicate = worker.handler({"source": "scheduler", "now": T0 + 120})
+    assert duplicate["scanned"] == 0
+    assert duplicate["alerts"] == 0
+    assert len(sns.published) == 2
+
+
+def test_full_sweep_matches_expected_states_for_all_scenarios_without_alerting(
     memory_store, sns
 ):
     trips_mod.ensure_demo_trips(memory_store, T0)
@@ -158,11 +204,11 @@ def test_full_sweep_matches_expected_states_for_all_scenarios_without_double_ale
     assert result["ok"] is True
     assert result["scanned"] == 5
     assert result["evaluated"] == 26  # (7-1)+(4-1)+(7-1)+(9-1)+(4-1)
-    assert result["alerts"] == 10
+    assert result["alerts"] == 0
     assert result["errors"] == []
     assert result["conflicts"] == 0
     assert result["skipped"] == []
-    assert len(sns.published) == 10
+    assert sns.published == []
 
     for preset in trips_mod.DEMO_PRESETS:
         trip_id = preset["tripId"]
@@ -185,13 +231,7 @@ def test_full_sweep_matches_expected_states_for_all_scenarios_without_double_ale
         assert again["scanned"] == 0
         assert again["evaluated"] == 0
         assert again["alerts"] == 0
-    assert len(sns.published) == 10
-
-    # SNS messages respect the no-false-certainty wording rule.
-    for message in sns.published:
-        assert len(message["Subject"]) <= 100
-        assert "you will miss" not in (message["Subject"] + message["Message"]).lower()
-        assert message["TopicArn"].endswith("fog-mode-alerts")
+    assert sns.published == []
 
 
 def test_duplicate_event_after_worker_crash_does_not_reapply_or_realert(memory_store, sns):
@@ -590,7 +630,8 @@ def test_per_trip_error_is_collected_and_other_trips_continue(memory_store, sns,
     assert result["errors"] == [{"tripId": "demo-fog-morning-ndls", "error": "RuntimeError"}]
     assert "boom" not in json.dumps(result)
     assert result["evaluated"] == 20
-    assert result["alerts"] == 7
+    assert result["alerts"] == 0
+    assert sns.published == []
     assert memory_store.get_trip("demo-fog-morning-ndls")["tickIndex"] == 1
     assert memory_store.get_trip("demo-stale-feed")["tickIndex"] == 9
 

@@ -92,6 +92,8 @@ def handler(event: Any, context: Any = None) -> dict[str, Any]:
     trip = store.get_trip(trip_id)
     if trip is None:
         return {"ok": False, "sent": False, "reason": "trip_not_found"}
+    if trip.get("isDemo"):
+        return {"ok": True, "sent": False, "reason": "demo_trip"}
 
     raw_mem = store.get_memory(trip_id)
     memory = (

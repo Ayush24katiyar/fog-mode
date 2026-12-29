@@ -110,6 +110,8 @@ def _publish_if_needed(
     counts: dict[str, int],
     errors: list[dict[str, Any]],
 ) -> None:
+    if trip.get("isDemo"):
+        return
     trip_id = str(trip.get("tripId") or trip.get("id"))
     if not alerts.should_alert(prev_memory, decision, now):
         return
