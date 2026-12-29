@@ -6,6 +6,7 @@ import {
   formatCompactDuration,
   formatSlack,
 } from "@/lib/format";
+import { SignalLamp3D } from "@/components/three/SignalLamp3D";
 import { StateGlyph } from "./StateGlyph";
 
 function wholePct(value: number): string {
@@ -31,7 +32,7 @@ function tripInfoFrom(trip: AssessTrip): TripInfo {
   };
 }
 
-/** Hero verdict card: lamp + state word, huge pMake, gauge band, slack and counterfactual. */
+/** Hero verdict card: 3D signal lamp, state word, serif headline, probability lead, gauge band, slack and counterfactual. */
 export function VerdictCard({ decision, trip }: { decision: Decision; trip: AssessTrip }) {
   const meta = STATE_META[decision.state] ?? STATE_META.UNKNOWN;
   const pMake = typeof decision.pMake === "number" && Number.isFinite(decision.pMake) ? clamp01(decision.pMake) : null;
@@ -65,21 +66,27 @@ export function VerdictCard({ decision, trip }: { decision: Decision; trip: Asse
       data-state={decision.state}
     >
       <p className="sr-only" aria-live="polite" aria-atomic="true">
-        {`State: ${meta.word}. ${meta.headline}. Probability you make it ${pMakeText}; 90% worst case ${pLowText}.`}
+        {`State ${meta.word}: ${meta.headline}. Chance you make it ${pMakeText}; 90% worst case ${pLowText}.`}
       </p>
 
-      <div className="trip-verdict__head">
-        <div className="trip-verdict__signal">
-          <span className="trip-lamp" aria-hidden="true" />
-          <span className="trip-verdict__icon" aria-hidden="true">
-            <StateGlyph state={decision.state} size={26} />
-          </span>
-          <span className="trip-verdict__word">{meta.word}</span>
+      <div className="trip-verdict__top">
+        <div className="trip-verdict__head">
+          <p className="trip-verdict__signal">
+            <span className="trip-lamp" aria-hidden="true" />
+            <span className="trip-verdict__icon" aria-hidden="true">
+              <StateGlyph state={decision.state} size={18} />
+            </span>
+            <span className="trip-verdict__word">{meta.word}</span>
+          </p>
+          <h2 id="trip-verdict-heading" className="trip-verdict__headline">
+            {meta.headline}
+          </h2>
+          <p className="trip-verdict__hint">{meta.hint}</p>
         </div>
-        <h2 id="trip-verdict-heading" className="trip-verdict__headline">
-          {meta.headline}
-        </h2>
-        <p className="trip-verdict__hint">{meta.hint}</p>
+
+        <div className="trip-verdict__lamp">
+          <SignalLamp3D state={decision.state} />
+        </div>
       </div>
 
       <div className="trip-verdict__main">
@@ -87,7 +94,7 @@ export function VerdictCard({ decision, trip }: { decision: Decision; trip: Asse
           <p className="trip-prob__value" aria-hidden="true">
             {pMakeText}
           </p>
-          <p className="trip-prob__label">chance you make it</p>
+          <p className="trip-prob__label">CHANCE YOU MAKE IT</p>
           <p className="trip-prob__low">
             <strong>{pLowText}</strong> <span>90% worst case</span>
           </p>
@@ -129,13 +136,13 @@ export function VerdictCard({ decision, trip }: { decision: Decision; trip: Asse
 
       <div className="trip-verdict__stats">
         <div className="trip-stat">
-          <span className="trip-stat__label">Slack</span>
+          <span className="trip-stat__label">SLACK</span>
           <strong className={`trip-stat__value${slackSec != null && slackSec < 0 ? " is-short" : ""}`}>
             {slackText}
           </strong>
         </div>
         <div className="trip-stat">
-          <span className="trip-stat__label">Uncertainty</span>
+          <span className="trip-stat__label">UNCERTAINTY</span>
           <strong className="trip-stat__value">{sigmaText}</strong>
         </div>
       </div>

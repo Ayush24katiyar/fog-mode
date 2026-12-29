@@ -29,7 +29,7 @@ function safeBasis(basis: Basis): Basis {
   return basis === "measured" || basis === "inferred" || basis === "guessed" ? basis : "guessed";
 }
 
-/* ---------- Your change at {station} ---------- */
+/* ---------- Your change ---------- */
 
 export function ChangeCard({ trip, decision }: { trip: AssessTrip; decision: Decision }) {
   const leg2 = trip.legs[1];
@@ -48,22 +48,34 @@ export function ChangeCard({ trip, decision }: { trip: AssessTrip; decision: Dec
   return (
     <section className="trip-card trip-change" aria-labelledby="trip-change-title">
       <div className="trip-card__head">
-        <h2 id="trip-change-title" className="trip-card__title">
-          Your change at {trip.changeStationName ?? trip.changeStation}
-        </h2>
-        <span className="trip-card__sub">Station {trip.changeStation}</span>
+        <div className="trip-card__heading">
+          <p className="trip-kicker">CHANGE</p>
+          <h2 id="trip-change-title" className="trip-card__title">
+            Your change
+          </h2>
+        </div>
+        <p className="trip-change__station">
+          <span className="trip-change__station-name">
+            {trip.changeStationName ?? trip.changeStation}
+          </span>
+          {trip.changeStationName && (
+            <span className="trip-change__station-code">{trip.changeStation}</span>
+          )}
+        </p>
       </div>
 
       <div className="trip-change__platformbox">
-        <p className="trip-change__platform">
-          {platform != null ? (
-            <>
-              Platform <span className="trip-change__pnum">{platform}</span>
-            </>
-          ) : (
-            "Platform not announced yet"
-          )}
-        </p>
+        {platform != null ? (
+          <p className="trip-change__platform">
+            <span className="trip-change__plabel">PLATFORM</span>
+            <span className="trip-change__pnum">{platform}</span>
+          </p>
+        ) : (
+          <p className="trip-change__platform trip-change__platform--none">
+            <span className="trip-change__plabel">PLATFORM</span>
+            <span>Not announced yet</span>
+          </p>
+        )}
         {platform != null && tentative && (
           <span
             className="trip-tag trip-tag--tentative"
@@ -77,22 +89,22 @@ export function ChangeCard({ trip, decision }: { trip: AssessTrip; decision: Dec
       <dl className="trip-change__rows">
         {walkSec != null && (
           <div className="trip-change__row">
-            <dt>Platform-change walk</dt>
+            <dt>WALK</dt>
             <dd>~{formatCompactDuration(walkSec)} on foot</dd>
           </div>
         )}
         {reachText && (
           <div className="trip-change__row">
-            <dt>Be on the platform by</dt>
+            <dt>BE ON PLATFORM BY</dt>
             <dd>
               <strong>{reachText} IST</strong>
             </dd>
           </div>
         )}
         <div className="trip-change__row">
-          <dt>Connecting train</dt>
+          <dt>CONNECTING TRAIN</dt>
           <dd>
-            {leg2.trainNo}
+            <strong className="trip-change__train">{leg2.trainNo}</strong>
             {leg2.name ? ` · ${leg2.name}` : ""}
           </dd>
         </div>
@@ -164,9 +176,12 @@ export function NextTrainsCard({ decision, changeStation }: { decision: Decision
   return (
     <section className="trip-card trip-next" aria-labelledby="trip-next-title">
       <div className="trip-card__head">
-        <h2 id="trip-next-title" className="trip-card__title">
-          Next trains you can catch
-        </h2>
+        <div className="trip-card__heading">
+          <p className="trip-kicker">NEXT TRAINS</p>
+          <h2 id="trip-next-title" className="trip-card__title">
+            Next trains you can catch
+          </h2>
+        </div>
         <span className="trip-card__sub">
           {rows.length > 0 ? `${rows.length} later ${rows.length === 1 ? "train" : "trains"}` : "None found"}
         </span>
@@ -269,9 +284,12 @@ export function SourcesPanel({
   return (
     <section className="trip-card trip-sources" aria-labelledby="trip-sources-title">
       <div className="trip-card__head">
-        <h2 id="trip-sources-title" className="trip-card__title">
-          Where the numbers come from
-        </h2>
+        <div className="trip-card__heading">
+          <p className="trip-kicker">SOURCES</p>
+          <h2 id="trip-sources-title" className="trip-card__title">
+            Where the numbers come from
+          </h2>
+        </div>
         <span className="trip-live-pill" title="Live feed from the Fog Mode API">
           <span className="trip-live-pill__dot" aria-hidden="true" />
           {label}

@@ -7,6 +7,12 @@ function delayLabel(delayMin: number | null): string | null {
   return delayMin > 0 ? `${formatDelayWords(delayMin)} late` : `${formatDelayWords(delayMin)} early`;
 }
 
+function delayTone(delayMin: number | null): string {
+  if (delayMin == null || !Number.isFinite(delayMin)) return "";
+  if (Math.abs(delayMin) < 0.5) return " is-ontime";
+  return delayMin > 0 ? " is-late" : " is-early";
+}
+
 function LegMeta({
   leg,
   platform,
@@ -25,23 +31,26 @@ function LegMeta({
 
   return (
     <div className="trip-leg__meta">
-      <span>
-        Dep <strong>{dep ?? "—"}</strong>
+      <span className="trip-leg__times">
+        <span className="trip-leg__time">
+          <span className="trip-leg__mlabel">DEP</span>
+          <strong>{dep ?? "—"}</strong>
+        </span>
         {leg.schedArr != null && (
-          <>
-            {" "}
-            · Arr <strong>{arr ?? "—"}</strong>
-          </>
-        )}{" "}
+          <span className="trip-leg__time">
+            <span className="trip-leg__mlabel">ARR</span>
+            <strong>{arr ?? "—"}</strong>
+          </span>
+        )}
         <span className="trip-leg__ist">IST</span>
       </span>
       {chip && (
         <span className="trip-leg__pf">
-          {platformLabel} <strong>{chip.platform}</strong>
+          <span className="trip-leg__mlabel">{platformLabel}</span> <strong>{chip.platform}</strong>
           {chip.tentative && <span className="trip-tag trip-tag--tentative">tentative</span>}
         </span>
       )}
-      {delay && <span className="trip-leg__delay">{delay}</span>}
+      {delay && <span className={`trip-leg__delay${delayTone(leg.delayMin)}`}>{delay}</span>}
     </div>
   );
 }
@@ -60,14 +69,18 @@ export function RouteHero({ trip }: { trip: AssessTrip }) {
       <div className="trip-route__head">
         <p className="eyebrow">YOUR CONNECTION</p>
         <h2 id="trip-route-title" className="trip-route__title">
-          {leg1.trainNo} <span className="trip-route__arrow" aria-hidden="true">→</span> {leg2.trainNo}
-          <span className="trip-route__via"> via {change}</span>
+          <span className="trip-route__trains">
+            {leg1.trainNo} <span className="trip-route__arrow" aria-hidden="true">→</span> {leg2.trainNo}
+          </span>
+          <span className="trip-route__via">
+            via <em className="trip-route__via-code">{change}</em>
+          </span>
         </h2>
       </div>
 
       <div className="trip-legs">
         <article className="trip-leg">
-          <p className="trip-leg__label">First train</p>
+          <p className="trip-leg__label">FIRST TRAIN</p>
           <p className="trip-leg__no">{leg1.trainNo}</p>
           <p className="trip-leg__stations">
             {leg1.from} <span aria-hidden="true">→</span> {leg1.to}
@@ -77,12 +90,12 @@ export function RouteHero({ trip }: { trip: AssessTrip }) {
             leg={leg1}
             platform={leg1.platform}
             tentative={false}
-            platformLabel="Arr PF"
+            platformLabel="ARR PF"
           />
         </article>
 
         <article className="trip-leg trip-leg--second">
-          <p className="trip-leg__label">Connecting train</p>
+          <p className="trip-leg__label">CONNECTING TRAIN</p>
           <p className="trip-leg__no">{leg2.trainNo}</p>
           <p className="trip-leg__stations">
             {leg2.from} <span aria-hidden="true">→</span> {leg2.to}
@@ -92,7 +105,7 @@ export function RouteHero({ trip }: { trip: AssessTrip }) {
             leg={leg2}
             platform={changePlatform}
             tentative={changeTentative}
-            platformLabel="Dep PF"
+            platformLabel="DEP PF"
           />
         </article>
       </div>
@@ -145,12 +158,11 @@ export function RouteHero({ trip }: { trip: AssessTrip }) {
       </div>
 
       <p className="trip-route__change">
-        Change at <strong>{changeName ?? change}</strong> · change at{" "}
-        <span className="trip-route__code">{change}</span>
+        Change at <strong>{changeName ?? change}</strong>
         {walk && (
           <>
-            {" "}
-            · <span>~{walk} walk between platforms</span>
+            <span aria-hidden="true"> · </span>
+            <span>~{walk} walk between platforms</span>
           </>
         )}
       </p>

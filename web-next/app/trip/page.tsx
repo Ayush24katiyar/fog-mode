@@ -11,6 +11,8 @@ export const metadata: Metadata = {
 export default function TripPage() {
   return (
     <main className="trip" id="main">
+      <div className="trip__grain" aria-hidden="true" />
+
       <noscript>
         <p className="trip-noscript">Fog Mode needs JavaScript to check live train status.</p>
       </noscript>
@@ -19,7 +21,7 @@ export default function TripPage() {
         <section className="trip-shell__card" aria-labelledby="trip-title">
           <p className="eyebrow">YOUR CONNECTION</p>
           <h1 id="trip-title" className="trip-shell__title">
-            Your connection
+            Your <em className="serif">connection</em>
           </h1>
           <p className="trip-shell__text">Loading your connection…</p>
           <p className="trip-shell__text">

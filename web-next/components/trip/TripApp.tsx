@@ -508,8 +508,8 @@ export function TripApp() {
         </p>
       )}
 
-      <RouteHero trip={data.trip} />
       <VerdictCard decision={data.decision} trip={data.trip} />
+      <RouteHero trip={data.trip} />
       <ChangeCard trip={data.trip} decision={data.decision} />
       <NextTrainsCard decision={data.decision} changeStation={data.trip.changeStation} />
       <SourcesPanel
