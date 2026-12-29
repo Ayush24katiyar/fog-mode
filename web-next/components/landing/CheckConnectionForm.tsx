@@ -11,16 +11,20 @@ const CODE_RE = /^[A-Z]{2,5}$/;
 type FieldKey = "l1" | "f1" | "t1" | "d1" | "l2" | "t2" | "d2";
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
-function todayIST(): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+/** Today's date in IST as YYYY-MM-DD, optionally shifted by whole days. */
+const istDate = (addDays = 0): string => {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(new Date());
-  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${pick("year")}-${pick("month")}-${pick("day")}`;
-}
+  });
+  const base = formatter.format(new Date());
+  if (!addDays) return base;
+  const [y, m, d] = base.split("-").map(Number);
+  const shifted = new Date(Date.UTC(y, m - 1, d + addDays));
+  return shifted.toISOString().slice(0, 10);
+};
 
 export function CheckConnectionForm() {
   const router = useRouter();
@@ -35,7 +39,7 @@ export function CheckConnectionForm() {
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
-    const today = todayIST();
+    const today = istDate();
     setD1((current) => current || today);
     setD2((current) => current || today);
   }, []);
@@ -93,31 +97,39 @@ export function CheckConnectionForm() {
     router.push(`/trip/?${query.toString()}`);
   };
 
+  const onTryRajdhani = () => {
+    const query = new URLSearchParams({
+      l1: "12951",
+      f1: "MMCT",
+      t1: "NDLS",
+      d1: istDate(),
+      l2: "12952",
+      t2: "MMCT",
+      d2: istDate(1),
+    });
+    router.push(`/trip/?${query.toString()}`);
+  };
+
   return (
-    <div className="ticket">
-      <div className="ticket__stub">
-        <div className="ticket__stub-main">
-          <p className="ticket__brand">FOG MODE</p>
-          <p className="ticket__kind">CONNECTION CHECK · LIVE</p>
-        </div>
-        <div className="ticket__stub-meta">
-          <span>TRAIN 01 → CHANGE → TRAIN 02</span>
-          <span>NO SIGN-IN</span>
-        </div>
+    <div className="slip">
+      <div className="slip__head">
+        <span className="slip__brand">FOG MODE</span>
+        <span className="slip__kind">CONNECTION CHECK · LIVE</span>
+        <span className="slip__route">TRAIN 01 → CHANGE → TRAIN 02</span>
       </div>
 
-      <form className="ticket__form" noValidate onSubmit={onSubmit} aria-label="Check your connection">
+      <form className="slip__form" noValidate onSubmit={onSubmit} aria-label="Check your connection">
         {formError && (
           <p className="check-form-error" role="alert">
             {formError}
           </p>
         )}
 
-        <fieldset className="check-leg">
-          <legend className="check-legend">
-            <span className="check-legend__num">01</span> First train
+        <fieldset className="slip-leg">
+          <legend className="slip-legend">
+            <span className="slip-legend__num">01</span> First train
           </legend>
-          <div className="check-grid">
+          <div className="slip-grid">
             <div className={`check-field${errors.l1 ? " check-field--error" : ""}`}>
               <label className="check-label" htmlFor="check-l1">
                 Train 01
@@ -195,13 +207,11 @@ export function CheckConnectionForm() {
           </div>
         </fieldset>
 
-        <div className="ticket__perf" aria-hidden="true" />
-
-        <fieldset className="check-leg">
-          <legend className="check-legend">
-            <span className="check-legend__num">02</span> Connecting train
+        <fieldset className="slip-leg">
+          <legend className="slip-legend">
+            <span className="slip-legend__num">02</span> Connecting train
           </legend>
-          <div className="check-grid">
+          <div className="slip-grid">
             <div className={`check-field${errors.l2 ? " check-field--error" : ""}`}>
               <label className="check-label" htmlFor="check-l2">
                 Train 02
@@ -258,12 +268,12 @@ export function CheckConnectionForm() {
               <span className="check-label" id="check-from2-label">
                 From
               </span>
-              <div className="ticket-chip" role="group" aria-labelledby="check-from2-label">
-                <span className="ticket-chip__eq" aria-hidden="true">
+              <div className="slip-chip" role="group" aria-labelledby="check-from2-label">
+                <span className="slip-chip__eq" aria-hidden="true">
                   =
                 </span>
-                <span className="ticket-chip__text">change station</span>
-                <span className="ticket-chip__code">{t1.trim() || "—"}</span>
+                <span className="slip-chip__text">change station</span>
+                <span className="slip-chip__code">{t1.trim() || "—"}</span>
               </div>
             </div>
 
@@ -288,7 +298,17 @@ export function CheckConnectionForm() {
             →
           </span>
         </button>
-        <p className="ticket__helper">Pick the date you board each train. No account needed.</p>
+
+        <p className="slip__helper">Pick the date you board each train. No account needed.</p>
+
+        <div className="slip__example-row">
+          <button type="button" className="slip__example" onClick={onTryRajdhani}>
+            Try today&apos;s Rajdhani <span aria-hidden="true">→</span>
+          </button>
+          <span className="slip__example-note">
+            12951 → 12952 · Mumbai Central → New Delhi, then back tomorrow
+          </span>
+        </div>
       </form>
     </div>
   );

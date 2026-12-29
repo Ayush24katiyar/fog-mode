@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import type { AlternativeStatus, AssessTrip, Basis, Decision, RiskState } from "@/lib/types";
 import {
   BASIS_HINT,
@@ -262,7 +265,6 @@ interface SourcesPanelProps {
   decision: Decision;
   lastFetchedAt: number | null;
   nextPollAt: number;
-  nowTick: number;
   refreshing: boolean;
   onRefresh: () => void;
 }
@@ -271,7 +273,6 @@ export function SourcesPanel({
   decision,
   lastFetchedAt,
   nextPollAt,
-  nowTick,
   refreshing,
   onRefresh,
 }: SourcesPanelProps) {
@@ -279,7 +280,15 @@ export function SourcesPanel({
   const sources = Array.isArray(provenance?.sources) ? provenance.sources : [];
   const label = provenance?.label ?? "LIVE";
   const lastChecked = formatISTTimeSeconds(lastFetchedAt);
-  const countdown = nextPollAt > 0 ? Math.max(0, Math.ceil((nextPollAt - nowTick) / 1000)) : 0;
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    setNow(Date.now());
+    const ticker = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(ticker);
+  }, [nextPollAt]);
+
+  const countdown = nextPollAt > 0 ? Math.max(0, Math.ceil((nextPollAt - now) / 1000)) : 0;
 
   return (
     <section className="trip-card trip-sources" aria-labelledby="trip-sources-title">

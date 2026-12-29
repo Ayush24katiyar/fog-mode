@@ -116,7 +116,9 @@ export function SignalLamp3D({ state }: { state: string }) {
       canvas.classList.add("trip-lamp3d__canvas--failed");
     };
 
-    void (async () => {
+    const startInit = () => {
+      if (disposed) return;
+      void (async () => {
       let THREE: typeof import("three");
       try {
         THREE = await import("three");
@@ -130,7 +132,8 @@ export function SignalLamp3D({ state }: { state: string }) {
       try {
         renderer = new THREE.WebGLRenderer({
           canvas,
-          antialias: true,
+          antialias: false,
+          stencil: false,
           alpha: true,
           powerPreference: "high-performance",
         });
@@ -154,8 +157,10 @@ export function SignalLamp3D({ state }: { state: string }) {
         camera.position.set(0, 0.05, 6.2);
         camera.lookAt(0, 0, 0);
 
-        const currentColor = new THREE.Color(signalHex(stateRef.current));
-        const targetColor = new THREE.Color(signalHex(stateRef.current));
+        const stateColors: Record<string, Three.Color> = {};
+        for (const [key, hex] of Object.entries(SIGNAL_HEX)) stateColors[key] = new THREE.Color(hex);
+        const currentColor = (stateColors[stateRef.current] ?? stateColors.UNKNOWN).clone();
+        const targetColor = (stateColors[stateRef.current] ?? stateColors.UNKNOWN).clone();
 
         /* ---------- glow texture ---------- */
 
@@ -400,7 +405,7 @@ export function SignalLamp3D({ state }: { state: string }) {
         const staticTime = 0.8;
 
         const renderFrame = (time: number, dt: number, snapColor: boolean) => {
-          targetColor.set(signalHex(stateRef.current));
+          targetColor.copy(stateColors[stateRef.current] ?? stateColors.UNKNOWN);
           if (snapColor) currentColor.copy(targetColor);
           else currentColor.lerp(targetColor, 1 - Math.exp(-dt * 4.5));
 
@@ -445,11 +450,19 @@ export function SignalLamp3D({ state }: { state: string }) {
           }
         };
 
+        const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+        let lastWidth = 0;
+        let lastHeight = 0;
+        let lastDpr = 0;
         const resize = () => {
           const rect = canvas.getBoundingClientRect();
           const width = Math.max(1, Math.round(rect.width));
           const height = Math.max(1, Math.round(rect.height));
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dpr = Math.min(window.devicePixelRatio || 1, coarsePointer ? 1 : 1.5);
+          if (width === lastWidth && height === lastHeight && dpr === lastDpr) return;
+          lastWidth = width;
+          lastHeight = height;
+          lastDpr = dpr;
           renderer.setPixelRatio(dpr);
           renderer.setSize(width, height, false);
           camera.aspect = width / height;
@@ -480,7 +493,7 @@ export function SignalLamp3D({ state }: { state: string }) {
           raf = 0;
           if (!canRun()) return;
           raf = requestAnimationFrame(tick);
-          if (now - lastFrame < 15.6) return;
+          if (now - lastFrame < 33.3) return;
           const delta = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0.016;
           lastFrame = now;
           lastNow = now;
@@ -573,10 +586,21 @@ export function SignalLamp3D({ state }: { state: string }) {
           // renderer was already broken
         }
       }
-    })();
+      })();
+    };
+
+    let cancelDeferred = () => {};
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(startInit, { timeout: 1500 });
+      cancelDeferred = () => window.cancelIdleCallback(idleId);
+    } else {
+      const timerId = window.setTimeout(startInit, 350);
+      cancelDeferred = () => window.clearTimeout(timerId);
+    }
 
     return () => {
       disposed = true;
+      cancelDeferred();
       cleanup();
     };
   }, []);

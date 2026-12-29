@@ -237,7 +237,6 @@ export function TripApp() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [lastFetchedAt, setLastFetchedAt] = useState<number | null>(null);
   const [nextPollAt, setNextPollAt] = useState(0);
-  const [nowTick, setNowTick] = useState(0);
   const [copied, setCopied] = useState<"idle" | "ok" | "fail">("idle");
 
   const refreshRef = useRef<(force: boolean, manual?: boolean) => Promise<void>>(async () => {});
@@ -286,7 +285,6 @@ export function TripApp() {
         setError(null);
         setPollError(null);
         setLastFetchedAt(nowMs);
-        setNowTick(nowMs);
         nextPoll = nowMs + POLL_MS;
         setNextPollAt(nextPoll);
 
@@ -335,7 +333,6 @@ export function TripApp() {
 
     const ticker = window.setInterval(() => {
       const now = Date.now();
-      setNowTick(now);
       if (document.hidden || inFlight) return;
       if (localError && !isTransientError(localError)) return;
       if (now >= nextPoll) void fetchNow(false);
@@ -516,7 +513,6 @@ export function TripApp() {
         decision={data.decision}
         lastFetchedAt={lastFetchedAt}
         nextPollAt={nextPollAt}
-        nowTick={nowTick}
         refreshing={refreshing}
         onRefresh={onManualRefresh}
       />

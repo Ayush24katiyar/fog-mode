@@ -1,6 +1,6 @@
 ﻿import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { Instrument_Serif, Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans, IBM_Plex_Sans_Condensed } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
@@ -14,30 +14,26 @@ import {
   SITE_URL,
 } from "@/lib/site";
 
-const bodyFont = Inter({
-  subsets: ["latin"],
+const bodyFont = IBM_Plex_Sans({
+  subsets: ["latin", "greek"],
+  weight: ["400", "500", "600"],
   variable: "--font-body",
   display: "swap",
 });
 
-const displayFont = Space_Grotesk({
+const displayFont = IBM_Plex_Sans_Condensed({
   subsets: ["latin"],
+  weight: ["500", "600", "700"],
   variable: "--font-display",
   display: "swap",
 });
 
-const serifFont = Instrument_Serif({
+const monoFont = IBM_Plex_Mono({
   subsets: ["latin"],
-  weight: "400",
-  style: ["normal", "italic"],
-  variable: "--font-serif",
-  display: "swap",
-});
-
-const monoFont = JetBrains_Mono({
-  subsets: ["latin"],
+  weight: ["400", "500", "600"],
   variable: "--font-mono",
   display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -90,7 +86,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
   return (
     <html lang="en-IN">
       <body
-        className={`${displayFont.variable} ${bodyFont.variable} ${serifFont.variable} ${monoFont.variable}`}
+        className={`${displayFont.variable} ${bodyFont.variable} ${monoFont.variable}`}
       >
         <a className="skip-link" href="#main">
           Skip to content

@@ -29,22 +29,22 @@ const SKY_FRAGMENT = /* glsl */ `
   void main() {
     vec3 dir = normalize(vDir);
     float up = clamp(dir.y, 0.0, 1.0);
-    vec3 col = mix(uHorizon, uTop, pow(up, 0.52));
+    vec3 col = mix(uHorizon, uTop, sqrt(up));
 
     // Warm sodium haze sitting on the horizon, strongest down the track (-z).
     float band = exp(-abs(dir.y) * 13.0);
     float downTrack = smoothstep(0.1, 1.0, -dir.z) * 0.65 + 0.35;
     col += vec3(0.34, 0.19, 0.08) * band * downTrack * 0.55;
 
-    // Moon glow + faint disc.
+    // Moon: m^320 and m^36 approximated around m = 1 with two cheap exponentials.
     float m = max(dot(dir, normalize(uMoonDir)), 0.0);
-    col += uMoonColor * (pow(m, 320.0) * 1.8 + pow(m, 36.0) * 0.26 + pow(m, 6.0) * 0.05);
+    float d = 1.0 - m;
+    col += uMoonColor * (exp(-320.0 * d) * 1.8 + exp(-34.0 * d) * 0.31);
 
     // Sparse stars, only above the haze.
     vec3 cell = floor(dir * 300.0);
     float star = step(0.9962, hash(cell));
-    float twinkle = 0.55 + 0.45 * hash(cell + 3.7);
-    col += vec3(0.74, 0.84, 1.0) * star * twinkle * smoothstep(0.04, 0.22, dir.y) * smoothstep(0.5, 0.2, length(fract(dir * 300.0) - 0.5)) * 0.55;
+    col += vec3(0.74, 0.84, 1.0) * star * 0.78 * smoothstep(0.04, 0.22, dir.y) * smoothstep(0.5, 0.2, length(fract(dir * 300.0) - 0.5)) * 0.55;
 
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
@@ -86,7 +86,7 @@ const FOG_FRAGMENT = /* glsl */ `
   float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
       v += a * noise(p);
       p = p * 2.03 + vec2(1.7, 9.2);
       a *= 0.5;
@@ -96,10 +96,10 @@ const FOG_FRAGMENT = /* glsl */ `
 
   void main() {
     vec2 p = vec2(vUv.x * uScale + uTime * 0.016 + uSeed, vUv.y * 2.1 - uTime * 0.004);
-    float n = fbm(p + fbm(p * 0.54) * 0.38);
+    float n = fbm(p);
     float band = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.58, 1.0, vUv.y));
     float edge = smoothstep(0.0, 0.2, vUv.x) * (1.0 - smoothstep(0.8, 1.0, vUv.x));
-    float a = smoothstep(0.36, 0.82, n) * band * edge * uOpacity;
+    float a = smoothstep(0.33, 0.79, n) * band * edge * uOpacity;
     gl_FragColor = vec4(uColor, a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -166,10 +166,8 @@ const BEAM_FRAGMENT = /* glsl */ `
 /* ---------- spec ---------- */
 
 const FOG_LAYERS = [
-  { z: -18, y: 3.6, x: 0, w: 82, h: 30, color: "#9cb9d8", opacity: 0.38, seed: 1.7, scale: 3.2, tilt: -0.02 },
-  { z: -36, y: 6.4, x: -8, w: 96, h: 38, color: "#7da0c4", opacity: 0.34, seed: 4.9, scale: 4.1, tilt: 0.02 },
-  { z: -62, y: 5.8, x: 7, w: 112, h: 44, color: "#8aabcf", opacity: 0.38, seed: 8.3, scale: 4.8, tilt: -0.015 },
-  { z: -96, y: 9.4, x: 0, w: 132, h: 52, color: "#6f94bb", opacity: 0.44, seed: 12.4, scale: 5.5, tilt: 0.01 },
+  { z: -18, y: 3.6, x: 0, w: 94, h: 34, color: "#9cb9d8", opacity: 0.47, seed: 1.7, scale: 3.2, tilt: -0.02 },
+  { z: -62, y: 5.8, x: 7, w: 132, h: 50, color: "#8aabcf", opacity: 0.48, seed: 8.3, scale: 4.8, tilt: -0.015 },
 ] as const;
 
 const LAMP_Z = [8, -6, -22, -42, -66] as const;
@@ -200,7 +198,9 @@ export function NightRailScene() {
       canvas.classList.add("night-rail__canvas--failed");
     };
 
-    void (async () => {
+    const startInit = () => {
+      if (disposed) return;
+      void (async () => {
       let THREE: typeof import("three");
       try {
         THREE = await import("three");
@@ -214,7 +214,8 @@ export function NightRailScene() {
       try {
         renderer = new THREE.WebGLRenderer({
           canvas,
-          antialias: true,
+          antialias: false,
+          stencil: false,
           alpha: false,
           powerPreference: "high-performance",
         });
@@ -243,7 +244,7 @@ export function NightRailScene() {
 
         const shared = {
           box: new THREE.BoxGeometry(1, 1, 1),
-          sphere: new THREE.SphereGeometry(1, 14, 10),
+          bulb: new THREE.SphereGeometry(1, 10, 8),
           pole: new THREE.CylinderGeometry(1, 1, 1, 8),
           signalDisc: new THREE.CircleGeometry(1, 20),
           glowPlane: new THREE.PlaneGeometry(1, 1),
@@ -328,6 +329,7 @@ export function NightRailScene() {
           side: THREE.BackSide,
           depthWrite: false,
           fog: false,
+          toneMapped: false,
           uniforms: {
             uTop: { value: new THREE.Color("#040912") },
             uHorizon: { value: new THREE.Color("#132a44") },
@@ -348,23 +350,11 @@ export function NightRailScene() {
         moonLight.position.set(-26, 40, -20);
         scene.add(moonLight);
 
-        const lampLights: Three.PointLight[] = [];
-        [
-          { z: 8, intensity: 62 },
-          { z: -6, intensity: 52 },
-          { z: -22, intensity: 44 },
-        ].forEach((spec) => {
-          const light = new THREE.PointLight(0xffb45e, spec.intensity, 36, 1.8);
-          light.position.set(-2.6, 3.85, spec.z);
-          scene.add(light);
-          lampLights.push(light);
-        });
-
         /* ---------- ground, rails, sleepers ---------- */
 
         const ballast = new THREE.Mesh(
           new THREE.PlaneGeometry(90, 520),
-          new THREE.MeshStandardMaterial({ color: 0x0e1622, roughness: 1, metalness: 0 })
+          new THREE.MeshLambertMaterial({ color: 0x0e1622 })
         );
         ballast.rotation.x = -Math.PI / 2;
         ballast.position.set(0, -0.02, -190);
@@ -372,7 +362,7 @@ export function NightRailScene() {
 
         const trackBed = new THREE.Mesh(
           new THREE.PlaneGeometry(8.4, 500),
-          new THREE.MeshStandardMaterial({ color: 0x131d2b, roughness: 0.96, metalness: 0.05 })
+          new THREE.MeshLambertMaterial({ color: 0x131d2b })
         );
         trackBed.rotation.x = -Math.PI / 2;
         trackBed.position.set(2.2, -0.005, -185);
@@ -383,7 +373,7 @@ export function NightRailScene() {
           metalness: 0.92,
           roughness: 0.24,
           emissive: 0xffb45e,
-          emissiveIntensity: 0.14,
+          emissiveIntensity: 0.18,
         });
         const TRACK_X = [0, 4.7] as const;
         for (const trackX of TRACK_X) {
@@ -392,11 +382,7 @@ export function NightRailScene() {
           }
         }
 
-        const sleeperMaterial = new THREE.MeshStandardMaterial({
-          color: 0x1c2635,
-          roughness: 0.95,
-          metalness: 0.04,
-        });
+        const sleeperMaterial = new THREE.MeshLambertMaterial({ color: 0x1c2635 });
         const SLEEPER_COUNT = 500;
         const sleepers = new THREE.InstancedMesh(shared.box, sleeperMaterial, SLEEPER_COUNT);
         const dummy = new THREE.Object3D();
@@ -414,29 +400,15 @@ export function NightRailScene() {
 
         /* ---------- platform, canopy, lamps ---------- */
 
-        const platformMaterial = new THREE.MeshStandardMaterial({
-          color: 0x1c2838,
-          roughness: 0.88,
-          metalness: 0.05,
-        });
-        const darkMetal = new THREE.MeshStandardMaterial({
-          color: 0x0a121e,
-          roughness: 0.68,
-          metalness: 0.42,
-        });
-        const canopyMaterial = new THREE.MeshStandardMaterial({
-          color: 0x0c1522,
-          roughness: 0.72,
-          metalness: 0.3,
-        });
+        const platformMaterial = new THREE.MeshLambertMaterial({ color: 0x223246 });
+        const darkMetal = new THREE.MeshLambertMaterial({ color: 0x0a121e });
+        const canopyMaterial = new THREE.MeshLambertMaterial({ color: 0x0c1522 });
 
         addBox(scene, platformMaterial, 5.0, 1.0, 150, -4.85, 0.5, -50);
-        const edgeLine = new THREE.MeshStandardMaterial({
+        const edgeLine = new THREE.MeshLambertMaterial({
           color: 0x8f6c34,
-          roughness: 0.7,
-          metalness: 0.15,
           emissive: 0xd9a54a,
-          emissiveIntensity: 0.32,
+          emissiveIntensity: 0.5,
         });
         addBox(scene, edgeLine, 0.14, 0.03, 150, -2.42, 1.01, -50);
 
@@ -456,7 +428,8 @@ export function NightRailScene() {
         LAMP_Z.forEach((z, index) => {
           addBox(scene, darkMetal, 0.08, 3.35, 0.08, -3.45, 2.68, z);
           addBox(scene, darkMetal, 0.95, 0.07, 0.07, -3.0, 4.3, z);
-          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), lampBulbMaterial);
+          const bulb = new THREE.Mesh(shared.bulb, lampBulbMaterial);
+          bulb.scale.setScalar(0.2);
           bulb.position.set(-2.5, 4.12, z);
           scene.add(bulb);
           const halo = addGlowSprite(scene, "#ffb45e", index < 2 ? 5.8 : 6.6, -2.5, 4.12, z + 0.16, 0.86);
@@ -484,10 +457,12 @@ export function NightRailScene() {
           pool.scale.set(sx, sz, 1);
           scene.add(pool);
         };
-        addPool(-4.1, 1.02, 1, 8.5, 8.5, 0.34);
-        addPool(-1.5, 0.04, 7, 9, 9, 0.22);
-        addPool(-2.6, 0.04, -7, 8, 8, 0.16);
+        addPool(-4.1, 1.02, 1, 8.5, 8.5, 0.5);
+        addPool(-4.1, 1.02, 9, 12, 12, 0.62);
+        addPool(-1.5, 0.04, 7, 9, 9, 0.3);
+        addPool(-2.6, 0.04, -7, 8, 8, 0.22);
         addGlowSprite(scene, "#ffb45e", 16, -4.4, 3.7, -6, 0.12);
+        addGlowSprite(scene, "#ffb45e", 16, -4.4, 3.7, 6, 0.13);
 
         /* ---------- signal gantry ---------- */
 
@@ -502,6 +477,7 @@ export function NightRailScene() {
 
         const signalMats: Three.MeshBasicMaterial[] = [];
         const signalBase = SIGNAL_COLORS.map((hex) => new THREE.Color(hex));
+        const signalGlowColors = SIGNAL_COLORS.map((hex) => new THREE.Color(hex));
         const signalDim = signalBase.map((color) => color.clone().multiplyScalar(0.14));
         const signalY = [5.66, 5.18, 4.7];
         signalY.forEach((y, index) => {
@@ -522,26 +498,10 @@ export function NightRailScene() {
 
         const windowMatNear = new THREE.MeshBasicMaterial({ color: 0xffd090, toneMapped: false });
         const windowMatWaiting = new THREE.MeshBasicMaterial({ color: 0xc2935a, toneMapped: false });
-        const bodyMatNear = new THREE.MeshStandardMaterial({
-          color: 0x2b405d,
-          roughness: 0.45,
-          metalness: 0.4,
-        });
-        const bodyMatWaiting = new THREE.MeshStandardMaterial({
-          color: 0x18263a,
-          roughness: 0.6,
-          metalness: 0.32,
-        });
-        const trainRoofMat = new THREE.MeshStandardMaterial({
-          color: 0x0c1420,
-          roughness: 0.7,
-          metalness: 0.35,
-        });
-        const trainUnderMat = new THREE.MeshStandardMaterial({
-          color: 0x070d16,
-          roughness: 0.8,
-          metalness: 0.25,
-        });
+        const bodyMatNear = new THREE.MeshLambertMaterial({ color: 0x2b405d });
+        const bodyMatWaiting = new THREE.MeshLambertMaterial({ color: 0x18263a });
+        const trainRoofMat = new THREE.MeshLambertMaterial({ color: 0x0c1420 });
+        const trainUnderMat = new THREE.MeshLambertMaterial({ color: 0x070d16 });
         const stripeMat = new THREE.MeshBasicMaterial({ color: 0x6b5330, toneMapped: false });
 
         const buildTrain = (options: {
@@ -604,15 +564,16 @@ export function NightRailScene() {
         nearTrain.position.set(0, 0, -42);
         scene.add(nearTrain);
 
-        // Headlight: emissive ball, additive halo, visible beam cone and spot light.
+        // Headlight: emissive ball, additive halo and visible beam cone.
         const headBulb = new THREE.Mesh(
-          new THREE.SphereGeometry(0.17, 12, 8),
+          shared.bulb,
           new THREE.MeshBasicMaterial({ color: 0xfff2d4, toneMapped: false })
         );
+        headBulb.scale.setScalar(0.17);
         headBulb.position.set(0, 1.95, 7.05);
         nearTrain.add(headBulb);
-        addGlowSprite(nearTrain, "#ffe7c0", 5.8, 0, 1.95, 7.2, 0.94);
-        addGlowSprite(nearTrain, "#ffb45e", 13, 0, 1.9, 7.4, 0.3);
+        addGlowSprite(nearTrain, "#ffe7c0", 5.8, 0, 1.95, 7.2, 0.96);
+        addGlowSprite(nearTrain, "#ffb45e", 13, 0, 1.9, 7.4, 0.34);
 
         const beamLength = 26;
         const beamGeometry = new THREE.ConeGeometry(3.1, beamLength, 24, 1, true);
@@ -621,9 +582,10 @@ export function NightRailScene() {
           depthWrite: false,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
+          toneMapped: false,
           uniforms: {
             uColor: { value: new THREE.Color("#ffe2b4") },
-            uOpacity: { value: 0.17 },
+            uOpacity: { value: 0.21 },
             uHalf: { value: beamLength / 2 },
           },
           vertexShader: BEAM_VERTEX,
@@ -633,12 +595,6 @@ export function NightRailScene() {
         beam.rotation.x = -Math.PI / 2;
         beam.position.set(0, 1.95, 7.1 + beamLength / 2);
         nearTrain.add(beam);
-
-        const headSpot = new THREE.SpotLight(0xffe0b0, 240, 58, 0.42, 0.82, 1.8);
-        headSpot.position.set(0, 2.5, 6.9);
-        headSpot.target.position.set(0, 0.2, 38);
-        nearTrain.add(headSpot);
-        nearTrain.add(headSpot.target);
 
         const waitingTrain = buildTrain({
           body: bodyMatWaiting,
@@ -657,6 +613,7 @@ export function NightRailScene() {
             transparent: true,
             depthWrite: false,
             side: THREE.DoubleSide,
+            toneMapped: false,
             uniforms: {
               uTime: { value: 0 },
               uColor: { value: new THREE.Color(spec.color) },
@@ -693,6 +650,7 @@ export function NightRailScene() {
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
+          toneMapped: false,
           uniforms: {
             uTime: { value: 0 },
             uPixelRatio: { value: 1 },
@@ -729,7 +687,7 @@ export function NightRailScene() {
           // Sodium lamps breathe very slightly.
           lampGlowSprites.forEach((sprite, index) => {
             const material = sprite.material as Three.SpriteMaterial;
-            const baseOpacity = index % 2 === 0 ? 0.82 : 0.9;
+            const baseOpacity = index % 2 === 0 ? 0.9 : 0.96;
             material.opacity = baseOpacity * (0.88 + 0.12 * Math.sin(time * 1.9 + index * 1.31));
           });
 
@@ -743,7 +701,7 @@ export function NightRailScene() {
           signalGlow.position.y = signalY[litIndex];
           signalGlow.scale.setScalar(2.3 + 0.5 * pulse);
           const signalMat = signalGlow.material as Three.SpriteMaterial;
-          signalMat.color.set(SIGNAL_COLORS[litIndex]);
+          signalMat.color.copy(signalGlowColors[litIndex]);
           signalMat.opacity = 0.5 + 0.45 * pulse;
 
           // First train arrives asymptotically: clearly moving, never snaps back.
@@ -761,15 +719,18 @@ export function NightRailScene() {
           const idleY = reducedMotion ? 0 : Math.cos(time * 0.09) * 0.07;
           const idleZ = reducedMotion ? 0 : Math.sin(time * 0.11) * 0.36;
           const portraitOffset = view.portrait ? 3.2 : 0;
+          // On wide screens the paper notice occupies the left 40%, so frame the
+          // railway right of centre; portrait keeps the scene centred under it.
+          const composeShift = view.portrait ? 0 : -0.8;
 
-          const camX = baseCam.x + idleX + parallaxX * 1.05;
+          const camX = baseCam.x + composeShift + idleX + parallaxX * 1.05;
 
           // The camera settles low over the track as the hero scrolls away.
           const camY = baseCam.y - view.scroll * 0.55 + idleY - parallaxY * 0.4;
           const camZ = baseCam.z + portraitOffset - view.scroll * 7.2 + idleZ;
           camera.position.set(camX, camY, camZ);
           lookTarget.set(
-            baseTarget.x + parallaxX * 0.85,
+            baseTarget.x + composeShift + parallaxX * 0.85,
             baseTarget.y - parallaxY * 0.55 - view.scroll * 0.25,
             baseTarget.z
           );
@@ -782,11 +743,20 @@ export function NightRailScene() {
           }
         };
 
+        const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+        let lastWidth = 0;
+        let lastHeight = 0;
+        let lastDpr = 0;
         const resize = () => {
           const rect = canvas.getBoundingClientRect();
           const width = Math.max(1, Math.round(rect.width));
           const height = Math.max(1, Math.round(rect.height));
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dprCap = coarsePointer ? 1 : window.innerWidth > 2200 ? 1.25 : 1.5;
+          const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+          if (width === lastWidth && height === lastHeight && dpr === lastDpr) return;
+          lastWidth = width;
+          lastHeight = height;
+          lastDpr = dpr;
           renderer.setPixelRatio(dpr);
           renderer.setSize(width, height, false);
           camera.aspect = width / height;
@@ -798,6 +768,15 @@ export function NightRailScene() {
           camera.updateProjectionMatrix();
           dustMaterial.uniforms.uPixelRatio.value = dpr;
           renderFrame(reducedMotion ? 0 : elapsed);
+        };
+
+        let resizeRaf = 0;
+        const scheduleResize = () => {
+          if (resizeRaf) return;
+          resizeRaf = requestAnimationFrame(() => {
+            resizeRaf = 0;
+            resize();
+          });
         };
 
         let raf = 0;
@@ -818,7 +797,7 @@ export function NightRailScene() {
           raf = 0;
           if (!canRun()) return;
           raf = requestAnimationFrame(tick);
-          if (now - lastFrame < 15.6) return;
+          if (now - lastFrame < 33.3) return;
           const delta = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0;
           lastFrame = now;
           lastNow = now;
@@ -873,9 +852,9 @@ export function NightRailScene() {
         }
 
         const resizeObserver =
-          typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => resize()) : null;
+          typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => scheduleResize()) : null;
         resizeObserver?.observe(canvas);
-        window.addEventListener("resize", resize);
+        window.addEventListener("resize", scheduleResize);
         document.addEventListener("visibilitychange", onVisibilityChange);
         if (canParallax) window.addEventListener("pointermove", onPointerMove, { passive: true });
         if (!reducedMotion) {
@@ -889,9 +868,10 @@ export function NightRailScene() {
 
         cleanup = () => {
           stop();
+          if (resizeRaf) cancelAnimationFrame(resizeRaf);
           intersectionObserver?.disconnect();
           resizeObserver?.disconnect();
-          window.removeEventListener("resize", resize);
+          window.removeEventListener("resize", scheduleResize);
           window.removeEventListener("pointermove", onPointerMove);
           window.removeEventListener("scroll", onScroll);
           document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -915,10 +895,21 @@ export function NightRailScene() {
           // renderer was already broken
         }
       }
-    })();
+      })();
+    };
+
+    let cancelDeferred = () => {};
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(startInit, { timeout: 1500 });
+      cancelDeferred = () => window.cancelIdleCallback(idleId);
+    } else {
+      const timerId = window.setTimeout(startInit, 350);
+      cancelDeferred = () => window.clearTimeout(timerId);
+    }
 
     return () => {
       disposed = true;
+      cancelDeferred();
       cleanup();
     };
   }, []);
