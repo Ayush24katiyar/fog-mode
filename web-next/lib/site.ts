@@ -8,13 +8,13 @@ export const SITE_NAME = "Fog Mode";
 export const SITE_LANG = "en-IN";
 export const SITE_LOCALE = "en_IN";
 
-export const SITE_TAGLINE = "Two trains. One connection. No fog.";
+export const SITE_TAGLINE = "Will you make the connection?";
 export const SITE_POSITIONING =
-  "Enter both legs of your journey. Fog Mode watches your first train, works out whether you'll make the change, and shows the trains you can still catch.";
+  "Fog Mode reads your first train's live running status, the winter fog and the walk between platforms — then tells you to relax, keep an eye out, or take the next one.";
 
-export const SITE_DEFAULT_TITLE = "Fog Mode — Will you make your connecting train?";
+export const SITE_DEFAULT_TITLE = "Fog Mode — Will you make the connection?";
 export const SITE_DEFAULT_DESCRIPTION =
-  "Enter both legs of a two-train journey. Fog Mode watches your first train, estimates whether you'll make the connection, and shows the trains you can still catch.";
+  "Check whether you'll make a two-train connection in winter fog. Live running status, visibility and the platform walk become one clear verdict.";
 
 export const SITE_KEYWORDS = [
   "Fog Mode",

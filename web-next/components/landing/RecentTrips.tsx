@@ -4,11 +4,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 
 const STORAGE_KEY = "fogmode:trips";
+const KNOWN_STATES = new Set(["SAFE", "WATCH", "AT_RISK", "MISSED", "UNKNOWN"]);
 
 interface SavedTrip {
   q: string;
   title: string;
   savedAt: string;
+  state?: string;
 }
 
 function readTrips(): SavedTrip[] {
@@ -24,13 +26,19 @@ function readTrips(): SavedTrip[] {
       const q = typeof record.q === "string" ? record.q.replace(/^\?/, "").trim() : "";
       const title = typeof record.title === "string" ? record.title.trim() : "";
       const savedAt = typeof record.savedAt === "string" ? record.savedAt : "";
+      const state =
+        typeof record.state === "string" && KNOWN_STATES.has(record.state) ? record.state : undefined;
       if (!q || !title) continue;
-      trips.push({ q, title, savedAt });
+      trips.push({ q, title, savedAt, ...(state ? { state } : {}) });
     }
     return trips.slice(0, 6);
   } catch {
     return [];
   }
+}
+
+function stateClass(state: string): string {
+  return state.toLowerCase().replace(/_/g, "-");
 }
 
 /** Recent trips saved by the trip page in this browser only; hidden when empty. */
@@ -47,7 +55,7 @@ export function RecentTrips() {
     <section className="recent-trips" aria-labelledby="recent-trips-title">
       <div className="recent-trips__head">
         <h2 id="recent-trips-title" className="recent-trips__title">
-          Your trips
+          Recent trips
         </h2>
         <span className="recent-trips__meta">Saved in this browser only</span>
       </div>
@@ -55,7 +63,14 @@ export function RecentTrips() {
         {trips.map((trip) => (
           <li key={trip.q}>
             <Link className="recent-trip" href={`/trip/?${trip.q}`}>
+              {trip.state && (
+                <span
+                  className={`recent-trip__dot recent-trip__dot--${stateClass(trip.state)}`}
+                  aria-hidden="true"
+                />
+              )}
               <span className="recent-trip__title">{trip.title}</span>
+              {trip.state && <span className="recent-trip__state">{trip.state}</span>}
               <span className="recent-trip__arrow" aria-hidden="true">
                 →
               </span>

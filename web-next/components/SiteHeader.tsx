@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 
 /** Brand mark: an amber signal lamp glowing over three ice-blue fog bars. */
@@ -27,10 +30,23 @@ export function BrandMark() {
   );
 }
 
-/** Global site header (server component): real links so every page is crawlable without JavaScript. */
+/** Global site header: transparent over the hero, glass once the page scrolls. */
 export function SiteHeader() {
+  const ref = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const onScroll = () => {
+      node.classList.toggle("night-header--scrolled", window.scrollY > 12);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
   return (
-    <header className="night-header">
+    <header ref={ref} className="night-header">
       <div className="night-header__wrap">
         <div className="night-header__top">
           <Link href="/" className="night-brand" aria-label="Fog Mode — home">
@@ -42,7 +58,7 @@ export function SiteHeader() {
           <nav className="night-nav" aria-label="Primary">
             <Link href="/how-it-works/">How it works</Link>
             <Link href="/#check" className="night-nav__cta">
-              Check a connection
+              Check a connection <span aria-hidden="true">→</span>
             </Link>
           </nav>
         </div>

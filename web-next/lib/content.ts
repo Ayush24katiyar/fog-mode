@@ -10,42 +10,32 @@ export const LANDING_FAQS: readonly FaqEntry[] = [
   {
     question: "Is Fog Mode free?",
     answer:
-      "Yes. Checking a connection is free, there is no sign-in and no payment. Enter both trains, the change station and the dates, and Fog Mode returns one live verdict with the trains you can still catch.",
+      "Yes. Checking a connection is free, with no sign-in and no payment. Enter both trains, the change station and the dates, and Fog Mode returns one live verdict with the trains you can still catch.",
   },
   {
-    question: "Do I need an account?",
+    question: "Do I need an account? Is my trip stored?",
     answer:
-      "No. There are no accounts, no passwords and no database of users. Your trip details travel in the page URL, and the optional recent-trips list is stored only in your own browser.",
+      "No accounts and no database. Your trip travels in the URL so you can refresh or share it; saved trips stay in this browser only under localStorage key fogmode:trips.",
   },
   {
     question: "Where does the live data come from?",
     answer:
-      "RailRadar supplies train schedules and live running status. Open-Meteo supplies the weather used for the winter-fog estimate through the nearest mapped airport weather station. Station lookup uses the DataMeet railways station list. Platform-change times come from a measured station fixture with a labelled fallback elsewhere.",
+      "RailRadar supplies schedules and live running status. Open-Meteo supplies the weather used for the winter-fog estimate through the nearest mapped airport station. Station lookup uses the DataMeet railways list, and platform-change times come from a measured station fixture with a labelled fallback elsewhere.",
   },
   {
     question: "What does the probability mean?",
     answer:
-      "Fog Mode computes slack (connecting departure minus expected arrival minus the platform-change walk) and turns it into pMake = Φ(slack / σ), the probability you make the connection. It also shows pLow = Φ(slack / σ − 1.28), the 90% worst case. Both are estimates from uncertain live data, never a guarantee.",
+      "Fog Mode computes slack (connecting departure minus expected arrival minus the platform-change walk) and turns it into pMake = Φ(slack / σ). It also shows pLow = Φ(slack / σ − 1.28), the 90% worst case. Both are estimates from uncertain live data, never a guarantee.",
   },
   {
     question: "What if the data is old or missing?",
     answer:
-      "A live update older than 600 seconds (10 minutes) is stale: uncertainty widens and stale data never raises AT_RISK. A raw AT_RISK is capped at WATCH (STALE_CAP_WATCH), while an existing AT_RISK is held until fresh evidence arrives (STALE_HOLD_AT_RISK). Missing or insufficient data becomes UNKNOWN. A plan the timetable itself makes infeasible, such as a last service already gone, is the one exception.",
-  },
-  {
-    question: "Is my trip stored?",
-    answer:
-      "Not on a server. The trip you enter lives in the URL so you can refresh or share it. If you save trips, the list is kept in this browser only, under localStorage key fogmode:trips. There are no accounts and no database.",
+      "A live update older than 600 seconds is stale: uncertainty widens and stale data never raises AT_RISK — a raw AT_RISK is capped at WATCH, while an existing AT_RISK is held until fresh evidence arrives. Missing or insufficient data becomes UNKNOWN. A timetable-infeasible plan is the one exception.",
   },
   {
     question: "Is Fog Mode affiliated with Indian Railways?",
     answer:
-      "No. Fog Mode is an independent project. It is not affiliated with Indian Railways, CRIS, IRCTC or NTES, and it does not scrape NTES. Always check station displays and official announcements before you travel.",
-  },
-  {
-    question: "How accurate is it?",
-    answer:
-      "It is a decision aid, not a guarantee. Fog constants are uncalibrated estimates based on airport visibility rather than line-side visibility. Platform-change times are modelled from a 15-station fixture and fall back to a labelled estimate for other stations. Live feeds can be delayed, patchy or briefly contradictory.",
+      "No. It is an independent decision aid, not a guarantee, and is not affiliated with Indian Railways, CRIS, IRCTC or NTES. Fog constants are uncalibrated airport proxies and feeds can be late or patchy; always check station displays and official announcements.",
   },
 ];
 

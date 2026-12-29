@@ -94,14 +94,19 @@ export function CheckConnectionForm() {
   };
 
   return (
-    <div className="check-card" id="check">
-      <div className="check-card__head">
-        <p className="check-card__eyebrow">Live connection check</p>
-        <h2 className="check-card__title">Check your connection</h2>
-        <p className="check-card__sub">Both trains, the station where you change, and the dates.</p>
+    <div className="ticket">
+      <div className="ticket__stub">
+        <div className="ticket__stub-main">
+          <p className="ticket__brand">FOG MODE</p>
+          <p className="ticket__kind">CONNECTION CHECK · LIVE</p>
+        </div>
+        <div className="ticket__stub-meta">
+          <span>TRAIN 01 → CHANGE → TRAIN 02</span>
+          <span>NO SIGN-IN</span>
+        </div>
       </div>
 
-      <form className="check-form" noValidate onSubmit={onSubmit} aria-label="Check your connection">
+      <form className="ticket__form" noValidate onSubmit={onSubmit} aria-label="Check your connection">
         {formError && (
           <p className="check-form-error" role="alert">
             {formError}
@@ -110,12 +115,12 @@ export function CheckConnectionForm() {
 
         <fieldset className="check-leg">
           <legend className="check-legend">
-            <span className="check-legend__num">1</span> First train
+            <span className="check-legend__num">01</span> First train
           </legend>
           <div className="check-grid">
             <div className={`check-field${errors.l1 ? " check-field--error" : ""}`}>
               <label className="check-label" htmlFor="check-l1">
-                Train number
+                Train 01
               </label>
               <input
                 id="check-l1"
@@ -148,7 +153,7 @@ export function CheckConnectionForm() {
               <input
                 id="check-d1"
                 name="d1"
-                className="check-input"
+                className="check-input check-input--date"
                 type="date"
                 value={d1}
                 aria-invalid={errors.d1 ? true : undefined}
@@ -164,7 +169,7 @@ export function CheckConnectionForm() {
 
             <StationInput
               id="check-f1"
-              label="From station"
+              label="From"
               value={f1}
               onChange={(value) => {
                 setF1(value);
@@ -177,7 +182,7 @@ export function CheckConnectionForm() {
 
             <StationInput
               id="check-t1"
-              label="Change station"
+              label="Change at"
               value={t1}
               onChange={(value) => {
                 setT1(value);
@@ -190,14 +195,16 @@ export function CheckConnectionForm() {
           </div>
         </fieldset>
 
+        <div className="ticket__perf" aria-hidden="true" />
+
         <fieldset className="check-leg">
           <legend className="check-legend">
-            <span className="check-legend__num">2</span> Connecting train
+            <span className="check-legend__num">02</span> Connecting train
           </legend>
           <div className="check-grid">
             <div className={`check-field${errors.l2 ? " check-field--error" : ""}`}>
               <label className="check-label" htmlFor="check-l2">
-                Train number
+                Train 02
               </label>
               <input
                 id="check-l2"
@@ -230,7 +237,7 @@ export function CheckConnectionForm() {
               <input
                 id="check-d2"
                 name="d2"
-                className="check-input"
+                className="check-input check-input--date"
                 type="date"
                 value={d2}
                 aria-invalid={errors.d2 ? true : undefined}
@@ -249,17 +256,20 @@ export function CheckConnectionForm() {
 
             <div className="check-field">
               <span className="check-label" id="check-from2-label">
-                From (change station)
+                From
               </span>
-              <div className="check-static" aria-labelledby="check-from2-label">
-                <span className="check-static__tag">Locked</span>
-                <span className="check-static__code">{t1.trim() || "—"}</span>
+              <div className="ticket-chip" role="group" aria-labelledby="check-from2-label">
+                <span className="ticket-chip__eq" aria-hidden="true">
+                  =
+                </span>
+                <span className="ticket-chip__text">change station</span>
+                <span className="ticket-chip__code">{t1.trim() || "—"}</span>
               </div>
             </div>
 
             <StationInput
               id="check-t2"
-              label="To station"
+              label="To"
               value={t2}
               onChange={(value) => {
                 setT2(value);
@@ -273,9 +283,12 @@ export function CheckConnectionForm() {
         </fieldset>
 
         <button type="submit" className="check-submit">
-          Check my connection <span aria-hidden="true">→</span>
+          <span>Check my connection</span>
+          <span className="check-submit__arrow" aria-hidden="true">
+            →
+          </span>
         </button>
-        <p className="check-note">Free · No sign-in · Sources shown · Nothing is saved on a server</p>
+        <p className="ticket__helper">Pick the date you board each train. No account needed.</p>
       </form>
     </div>
   );

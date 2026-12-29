@@ -270,26 +270,33 @@ section("Crawlable content (visible text in static HTML)");
 const home = pages.get("index.html");
 if (home) {
   const homePhrases = [
-    "Will you make your connecting train?",
+    "Will you make the connection",
+    "Check your connection",
     "Check my connection",
-    "Train number",
-    "From station",
-    "Change station",
-    "From (change station)",
-    "To station",
+    "Train 01",
+    "Train 02",
+    "From",
+    "Change at",
+    "change station",
+    "To",
     "Date",
     "SAFE",
     "WATCH",
     "AT_RISK",
     "MISSED",
-    "How it works",
-    "Honest by design",
-    "Frequently asked questions",
+    "FOUR SIGNALS",
+    "The answer, before you sprint.",
+    "HOW IT WORKS",
+    "Live rails, winter fog,",
+    "Say it honestly",
+    "Data sources",
+    "Questions, answered straight.",
+    "Pick the date you board each train. No account needed.",
   ];
   for (const phrase of homePhrases) {
     check(home.text.includes(phrase), `home: visible text is missing "${truncate(phrase, 70)}"`);
   }
-  console.log(`home: ${homePhrases.length} visible phrases present (h1 "Will you make your connecting train?")`);
+  console.log(`home: ${homePhrases.length} visible phrases present (h1 "Will you make the connection?")`);
 }
 
 const how = pages.get("how-it-works/index.html");
