@@ -9,10 +9,17 @@ import { ApiError, UnavailableError } from "@/lib/api/errors";
 import { assessTrip } from "@/lib/api/client";
 import { ConnectionStage3D } from "@/components/three/ConnectionStage3D";
 import type { StageInput } from "@/components/three/stageModel";
-import { RouteHero } from "./RouteHero";
-import { VerdictCard } from "./VerdictCard";
-import { ChangeCard, HistoryList, NextTrainsCard, SourcesPanel, WhyDetails } from "./TripPanels";
-import type { HistoryEntry } from "./TripPanels";
+import { TripToolbar } from "./TripToolbar";
+import { TripLoading } from "./TripLoading";
+import { ResultSheet } from "./ResultSheet";
+import { ChangeSlip } from "./ChangeSlip";
+import { Itinerary } from "./Itinerary";
+import { NextBoard } from "./NextBoard";
+import { ReasoningLedger } from "./ReasoningLedger";
+import { Provenance } from "./Provenance";
+import { HistoryStrip } from "./HistoryStrip";
+import type { HistoryEntry } from "./HistoryStrip";
+import { TripEnd } from "./TripEnd";
 
 const POLL_MS = 30000;
 const STORAGE_KEY = "fogmode:trips";
@@ -146,6 +153,10 @@ function forgetTripInStorage(q: string): void {
   writeStoredTrips(readStoredTrips().filter((item) => item.q !== q));
 }
 
+function hasSavedTrip(q: string): boolean {
+  return readStoredTrips().some((item) => item.q === q);
+}
+
 /* ---------- errors ---------- */
 
 function errorFrom(err: unknown): AppErrorInfo {
@@ -258,6 +269,7 @@ function buildStageInput(data: AssessResponse): StageInput {
     changePlatform,
     changePlatformTentative: Boolean(trip.changePlatformTentative),
     stationCode: trip.changeStation,
+    stationName: trip.changeStationName ?? null,
     slackText,
     walkText,
     platformChip,
@@ -279,6 +291,7 @@ function loadingStageInput(parsed: ParsedTrip): StageInput {
     changePlatform: null,
     changePlatformTentative: false,
     stationCode: parsed.t1,
+    stationName: null,
     slackText: null,
     walkText: null,
     platformChip: null,
@@ -444,32 +457,39 @@ export function TripApp() {
   const renderError = (info: AppErrorInfo | null, invalid: boolean) => {
     const copy = errorCopy(info, invalid);
     return (
-      <div className="trip__inner">
+      <div className="trip__page">
         <h1 className="sr-only">Your connection</h1>
-        <header className="trip-top">
-          <Link className="trip-top__back" href="/#check">
-            ← New connection
-          </Link>
-        </header>
-        <section className="trip-card trip-error" role="alert">
-          <p className="eyebrow">YOUR CONNECTION</p>
-          <h2 className="trip-error__title">{copy.title}</h2>
-          <p className="trip-error__text">{copy.message}</p>
-          <div className="trip-error__actions">
-            {copy.retry && (
-              <button
-                type="button"
-                className="trip-btn trip-btn--primary"
-                onClick={() => void refreshRef.current(false, true)}
-              >
-                Try again
-              </button>
-            )}
-            <Link className={`trip-btn${!copy.retry ? " trip-btn--primary" : ""}`} href="/#check">
-              {copy.editLabel}
-            </Link>
-          </div>
-        </section>
+        <TripToolbar variant="error" />
+
+        <div className="trip-error-wrap">
+          <section className="trip-error" role="alert">
+            <span className="trip-error__mark" aria-hidden="true">
+              !
+            </span>
+            <div className="trip-error__body">
+              <p className="trip-error__eyebrow">Connection notice</p>
+              <h2 className="trip-error__title">{copy.title}</h2>
+              <p className="trip-error__text">{copy.message}</p>
+              <div className="trip-error__actions">
+                {copy.retry && (
+                  <button
+                    type="button"
+                    className="trip-error__primary"
+                    onClick={() => void refreshRef.current(false, true)}
+                  >
+                    Try again
+                  </button>
+                )}
+                <Link
+                  className={copy.retry ? "trip-error__link" : "trip-error__primary"}
+                  href="/#check"
+                >
+                  {copy.editLabel}
+                </Link>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     );
   };
@@ -482,52 +502,48 @@ export function TripApp() {
     if (error) return renderError(error, false);
 
     return (
-      <div className="trip__inner">
-        <h1 className="sr-only">Your connection</h1>
-        <header className="trip-top">
-          <Link className="trip-top__back" href="/#check">
-            ← New connection
-          </Link>
-          <span className="trip-top__loading">Live check</span>
-        </header>
-        <ConnectionStage3D {...loadingStageInput(parsed)} />
-        <section className="trip-card trip-loading" aria-busy="true" aria-live="polite">
-          <p className="eyebrow">YOUR CONNECTION</p>
-          <p className="trip-loading__route">
-            <span className="trip-loading__leg">
-              <strong>{parsed.l1}</strong> {parsed.f1} → {parsed.t1}
-            </span>
-            <span className="trip-loading__sep" aria-hidden="true">
-              ·
-            </span>
-            <span className="trip-loading__leg">
-              <strong>{parsed.l2}</strong> {parsed.t1} → {parsed.t2}
-            </span>
-          </p>
-          <p className="trip-loading__status">
-            <span className="trip-loading__pulse" aria-hidden="true" /> Checking live running status…
-          </p>
-          <div className="trip-skel trip-skel--hero" aria-hidden="true" />
-          <div className="trip-skel trip-skel--line" aria-hidden="true" />
-          <div className="trip-skel trip-skel--line trip-skel--short" aria-hidden="true" />
-          <div className="trip-skel trip-skel--card" aria-hidden="true" />
-        </section>
-      </div>
+      <TripLoading
+        stageInput={loadingStageInput(parsed)}
+        l1={parsed.l1}
+        f1={parsed.f1}
+        t1={parsed.t1}
+        l2={parsed.l2}
+        t2={parsed.t2}
+      />
     );
   }
 
+  const meta = STATE_META[data.decision.state] ?? STATE_META.UNKNOWN;
   const alertMeta = alert ? STATE_META[alert.to] ?? STATE_META.UNKNOWN : null;
   const provenanceLabel = data.decision.provenance?.label ?? "LIVE";
+  const routeLabel = `${parsed.l1} → ${parsed.l2} via ${data.trip.changeStation}`;
+  const saved = hasSavedTrip(parsed.canonical);
 
   return (
-    <div className="trip__inner">
+    <div className="trip__page">
       <h1 className="sr-only">Your connection</h1>
+
+      <TripToolbar
+        variant="ready"
+        routeLabel={routeLabel}
+        tone={meta.tone}
+        provenanceLabel={provenanceLabel}
+        lastFetchedAt={lastFetchedAt}
+        nextPollAt={nextPollAt}
+        pollMs={POLL_MS}
+        refreshing={refreshing}
+        onRefresh={onManualRefresh}
+        copied={copied}
+        onCopy={() => void onCopy()}
+      />
 
       {alert && alertMeta && (
         <div className={`trip-alert trip-tone--${alertMeta.tone}`} role="alert">
           <span className="trip-alert__lamp" aria-hidden="true" />
           <div className="trip-alert__body">
-            <p className="trip-alert__title">Heads-up — your connection is now {alertMeta.word}</p>
+            <p className="trip-alert__title">
+              Heads-up — your connection is now {alertMeta.word}
+            </p>
             <p className="trip-alert__sub">
               {alertMeta.headline}. Previously {STATE_META[alert.from]?.word ?? alert.from}.
             </p>
@@ -543,49 +559,35 @@ export function TripApp() {
         </div>
       )}
 
-      <header className="trip-top">
-        <Link className="trip-top__back" href="/#check">
-          ← New connection
-        </Link>
-        <div className="trip-top__actions">
-          <span className="trip-live-pill" title="Live feed from the Fog Mode API">
-            <span className="trip-live-pill__dot" aria-hidden="true" />
-            {provenanceLabel}
-          </span>
-          <button type="button" className="trip-btn" onClick={() => void onCopy()}>
-            {copied === "ok" ? "Copied ✓" : copied === "fail" ? "Copy failed" : "Copy link"}
-          </button>
-          <button type="button" className="trip-linkbtn" onClick={onForget}>
-            Forget trip
-          </button>
-        </div>
-        <span className="sr-only" role="status">
-          {copied === "ok" ? "Link copied" : copied === "fail" ? "Copy failed" : ""}
-        </span>
-      </header>
-
       {pollError && (
-        <p className="trip-notice" role="status">
+        <p
+          className={`trip-poll-notice${isTransientError(pollError) ? "" : " is-hard"}`}
+          role="status"
+        >
           {isTransientError(pollError)
             ? "Couldn't refresh — retrying"
             : `Couldn't refresh — ${pollError.message}`}
         </p>
       )}
 
-      {stageInput && <ConnectionStage3D {...stageInput} />}
-      <VerdictCard decision={data.decision} trip={data.trip} />
-      <RouteHero trip={data.trip} />
-      <ChangeCard trip={data.trip} decision={data.decision} />
-      <NextTrainsCard decision={data.decision} changeStation={data.trip.changeStation} />
-      <SourcesPanel
-        decision={data.decision}
-        lastFetchedAt={lastFetchedAt}
-        nextPollAt={nextPollAt}
-        refreshing={refreshing}
-        onRefresh={onManualRefresh}
-      />
-      <WhyDetails decision={data.decision} />
-      <HistoryList history={history} />
+      <div className="trip-hero">
+        {stageInput && <ConnectionStage3D {...stageInput} />}
+        <p className="trip-hero__station">
+          {data.trip.changeStation}
+          {data.trip.changeStationName ? ` · ${data.trip.changeStationName}` : ""}
+        </p>
+      </div>
+
+      <div className={`trip-sheet trip-tone--${meta.tone}`}>
+        <ResultSheet decision={data.decision} />
+        <ChangeSlip trip={data.trip} decision={data.decision} />
+        <Itinerary trip={data.trip} />
+        <NextBoard decision={data.decision} changeStation={data.trip.changeStation} />
+        <ReasoningLedger decision={data.decision} />
+        <Provenance decision={data.decision} />
+        <HistoryStrip history={history} />
+        <TripEnd saved={saved} onForget={onForget} />
+      </div>
     </div>
   );
 }

@@ -32,7 +32,7 @@ export const STATE_META: Record<RiskState, StateMeta> = {
     word: "SAFE",
     icon: "✓",
     headline: "You're on track",
-    hint: "Calm, factual · about your connection, not a guarantee.",
+    hint: "Your connection has room to spare.",
     tone: "safe",
   },
   WATCH: {
@@ -169,6 +169,19 @@ export function formatPercent(p: number): string {
 
 export function formatSignedProbability(p: number): string {
   return `${p >= 0 ? "+" : "−"}${Math.abs(p).toFixed(2)}`;
+}
+
+/** Arithmetic-trace margins: keep raw strings, tame large/float numbers for display. */
+export function formatMarginDisplay(margin: string | number): string {
+  if (typeof margin !== "number") return String(margin);
+  if (!Number.isFinite(margin)) return String(margin);
+  const abs = Math.abs(margin);
+  if (abs >= 1000) {
+    return Math.abs(margin - Math.round(margin)) < 1e-6
+      ? String(Math.round(margin))
+      : margin.toFixed(1);
+  }
+  return Number(margin.toFixed(3)).toString();
 }
 
 export function formatZ(z: number): string {

@@ -17,6 +17,8 @@ export interface StageInput {
   changePlatform: string | null;
   changePlatformTentative: boolean;
   stationCode: string;
+  /** Optional human-readable station name for diegetic station boards. */
+  stationName?: string | null;
   slackText: string | null;
   walkText: string | null;
   platformChip: string | null;
@@ -110,7 +112,8 @@ export function deriveStageTargets(input: StageInput): StageTargets {
   const sigma = finiteOrNull(input.sigmaSec);
   const walkSec = finiteOrNull(input.walkSec);
 
-  // How far short of the stop mark train A sits: bigger slack -> closer to M.
+  // How far short of the stop mark train A sits: more slack keeps it further
+  // back (left, away from M); low or negative slack pulls it forward toward M.
   const approach = held || slack == null
     ? 0.3
     : STAGE.approachScale * clamp(1.2 - clamp(slack, -6000, 1200) / 600, 0, 10);

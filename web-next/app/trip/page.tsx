@@ -15,27 +15,26 @@ export default function TripPage() {
         <p className="trip-noscript">Fog Mode needs JavaScript to check live train status.</p>
       </noscript>
 
-      <div className="trip-shell" id="trip-shell">
-        <section className="trip-shell__card" aria-labelledby="trip-title">
-          <p className="eyebrow">YOUR CONNECTION</p>
-          <h1 id="trip-title" className="trip-shell__title">
-            Your <em className="serif">connection</em>
+      <div className="trip-shell trip-boot" id="trip-shell">
+        <div className="trip-boot__inner">
+          <h1 id="trip-title" className="trip-boot__title">
+            Your connection
           </h1>
-          <p className="trip-shell__text">Loading your connection…</p>
-          <p className="trip-shell__text">
-            Your two trains and change station are in the address. The live verdict and the trains you can still catch
-            will appear here.
+          <p className="trip-boot__text trip-boot__loading">Loading your connection…</p>
+          <div className="trip-boot__progress" aria-hidden="true">
+            <span />
+          </div>
+          <p className="trip-boot__status">Checking live running status…</p>
+          <p className="trip-boot__note">
+            Your two trains and change station are in the address bar, so this page can be
+            refreshed or shared.
           </p>
-          <p className="trip-shell__text">
-            <Link className="text-link" href="/#check">
-              Check another connection
-            </Link>{" "}
-            <span aria-hidden="true">·</span>{" "}
+          <p className="trip-boot__links">
             <Link className="text-link" href="/how-it-works/">
               How it works
             </Link>
           </p>
-        </section>
+        </div>
       </div>
 
       <TripApp />
